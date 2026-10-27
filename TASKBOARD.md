@@ -17,14 +17,17 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
-| Gabriel | Rediseño Arm UI | src/ui/views/arm_view.py | 2026-10-27 15:28 |
+| Gabriel | Integración Cinemática DH, FK e IK real de 5 servos | `src/core/kinematics.py`, `src/core/collision.py` | 2026-10-27 |
+| Gabriel | Base móvil diferencial 2-DOF AGV con odometría discreta | `src/rover/differential_drive.py` | 2026-10-27 |
+| Gabriel | Controlador Dual (2 Personas / Carro maestro + Brazo) | `src/controllers/dual_operator_controller.py` | 2026-10-27 |
+| Gabriel | Pipeline de Visión: ArUco ID 5 + Segmentación HSV y Homografía | `src/vision/tracker.py`, `camera.py`, `homography.py` | 2026-10-27 |
 | Gabriel | Estructura base del proyecto y reglas de colaboración | Repositorio general | Inicial |
 
 ---
 
-## 📌 BACKLOG / Tareas Pendientes
-- [ ] Conexión y auto-detección de puerto serial con ESP32 / Arduino (`src/comms/`)
-- [ ] Cinemática directa e inversa del brazo robótico de 3/4/6 DOF (`src/core/`)
-- [ ] Interfaz gráfica moderna con panel oscuro y sliders de articulaciones (`src/ui/`)
-- [ ] Lógica de control para ejecución de secuencias (Play, Pause, Stop) (`src/controllers/`)
-- [ ] Firmware en Arduino/ESP32 para decodificar tramas y mover servos (`firmware/`)
+## 📌 BACKLOG / Tareas Pendientes para el Equipo
+- [ ] **Módulo GUI 1**: Stream de video en vivo con HUD de ArUco y cápsula (`src/ui/views/`)
+- [ ] **Módulo GUI 2**: Teleoperación multi-modo con Gamepad Xbox (Mando 1 Carro / Mando 2 Brazo)
+- [ ] **Módulo GUI 3**: Monitor de diagnósticos de cinemática (Matriz T04, manipulabilidad Yoshikawa w(q), comparación analítica vs numérica)
+- [ ] **Módulo GUI 4**: Lienzo interactivo de trazado de trayectorias (Waypoints y quintic polynomial)
+- [ ] **Firmware PCB**: Integrar firmware para ESP32/Arduino con drivers de motores de ruedas y servos en la PCB shield comercial

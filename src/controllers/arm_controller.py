@@ -38,7 +38,7 @@ class ArmController:
         self.state.is_connected = False
         self._notify_observers("connection_changed", False)
 
-    def set_joint_angles(self, base: float, hombro: float, codo: float) -> bool:
+    def set_joint_angles(self, base: float, hombro: float, codo: float, pitch: float = 90.0, yaw: float = 90.0) -> bool:
         """
         Mueve las articulaciones a los ángulos especificados (en grados).
         Valida límites físicos antes de enviar.
@@ -47,31 +47,47 @@ class ArmController:
             return False
 
         b, h, c = self.state.validate_and_clamp_angles(base, hombro, codo)
+        p = max(0.0, min(180.0, float(pitch)))
+        y = max(0.0, min(180.0, float(yaw)))
         self.state.set_angles(b, h, c)
         
-        # Recalcular coordenadas cartesianas X, Y, Z
-        self.state.cartesian_pos = self.kinematics.forward_kinematics(b, h, c)
+        # Recalcular coordenadas cartesianas X, Y, Z usando get_ee_pose de Kinematics
+        try:
+            x, y_pos, z, pitch_deg = self.kinematics.get_ee_pose(b, h, c, p, y)
+            self.state.cartesian_pos = (round(float(x), 2), round(float(y_pos), 2), round(float(z), 2))
+        except Exception:
+            pass
         
         # Enviar comando al hardware o simulador
         self.bridge.send_angles(int(b), int(h), int(c))
-        self._notify_observers("angles_updated", self.state.joint_angles)
+        self._notify_observers("angles_updated", [b, h, c, p, y])
         return True
 
-    def move_to_cartesian(self, x: float, y: float, z: float) -> bool:
+    def move_to_cartesian(self, x: float, y: float, z: float, pitch_deg: float = 0.0) -> bool:
         """
         Calcula cinemática inversa y mueve el brazo al punto cartesiano objetivo.
         """
-        angles = self.kinematics.inverse_kinematics(x, y, z)
-        if angles is None:
-            return False # Punto inalcanzable fuera del espacio de trabajo
+        sol = self.kinematics.inverse_kinematics(x, y, z, pitch_deg)
+        if sol is None:
+            # Fallback a solver numérico DLS si el analítico no converge
+            try:
+                s1, s2, s3, s4 = [int(v) for v in self.state.joint_angles[:4]] if len(self.state.joint_angles) >= 4 else (90, 90, 90, 90)
+                dls_res = self.kinematics.inverse_kinematics_dls(x, y, z, pitch_deg, s1, s2, s3, s4)
+                if dls_res and dls_res[4] < 5.0: # Error de posicion < 5 mm
+                    sol = (int(dls_res[0]), int(dls_res[1]), int(dls_res[2]), int(dls_res[3]))
+            except Exception:
+                sol = None
+
+        if sol is None:
+            return False # Punto inalcanzable
         
-        b, h, c = angles
-        return self.set_joint_angles(b, h, c)
+        b, h, c, p = sol
+        return self.set_joint_angles(b, h, c, p)
 
     def home(self):
         """Envía el brazo a su posición inicial segura de reposo."""
         self.bridge.send_home()
-        self.set_joint_angles(90.0, 90.0, 90.0)
+        self.set_joint_angles(90.0, 90.0, 0.0, 90.0, 90.0)
         self._notify_observers("status_message", "Brazo en posición Home")
 
     def emergency_stop(self):

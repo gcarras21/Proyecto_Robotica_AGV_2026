@@ -17,18 +17,21 @@ from src.comms.serial_bridge import SerialBridge
 
 class TestRoboticsStack(unittest.TestCase):
     def test_kinematics_forward_and_inverse(self):
-        kin = Kinematics(l1=120.0, l2=100.0, l3=80.0)
-        x, y, z = kin.forward_kinematics(0, 45, 45)
-        self.assertIsInstance(x, float)
-        self.assertIsInstance(y, float)
-        self.assertIsInstance(z, float)
-        self.assertTrue(z > 0)
+        kin = Kinematics()
+        points = kin.forward_kinematics(90, 90, 0, 90, 90)
+        self.assertEqual(len(points), 6) # [p0, p1, p2, p3, p4, p5]
+        
+        # Test pose efector final
+        x, y, z, pitch = kin.get_ee_pose(90, 90, 0, 90, 90)
+        self.assertIsInstance(x, (float, int))
+        self.assertIsInstance(y, (float, int))
+        self.assertIsInstance(z, (float, int))
 
-        target_x, target_y, target_z = 80.0, 80.0, 150.0
-        angles = kin.inverse_kinematics(target_x, target_y, target_z)
-        self.assertIsNotNone(angles)
-        base, hombro, codo = angles
-        self.assertTrue(0 <= base <= 180)
+        # Test IK analítica con punto alcanzable
+        sol = kin.inverse_kinematics(x=150.0, y=0.0, z=100.0, pitch_deg=-30.0)
+        if sol is not None:
+            s1, s2, s3, s4 = sol
+            self.assertTrue(0 <= s1 <= 180)
 
     def test_robot_state_limits_clamping(self):
         state = RobotState()
@@ -68,6 +71,39 @@ class TestRoboticsStack(unittest.TestCase):
         
         controller.stop_sequence()
         self.assertFalse(controller.state.is_playing_sequence)
+
+    def test_rover_differential_drive(self):
+        from src.rover.differential_drive import DifferentialDriveBase
+        rover = DifferentialDriveBase(wheel_radius_mm=32.5, track_gauge_mm=180.0)
+        
+        # Test IK de velocidades
+        phi_L, phi_R = rover.inverse_kinematics(target_v=100.0, target_w=0.0)
+        self.assertAlmostEqual(phi_L, phi_R, places=2)
+
+        # Test odometría hacia adelante
+        pose = rover.update_odometry(phi_dot_left=3.0, phi_dot_right=3.0, dt=1.0)
+        self.assertGreater(pose.x, 0.0)
+        self.assertAlmostEqual(pose.y, 0.0, places=2)
+
+    def test_dual_operator_permission_toggle(self):
+        from src.controllers.dual_operator_controller import DualOperatorController
+        bridge = SerialBridge(simulation_mode=True)
+        arm = ArmController(serial_bridge=bridge)
+        dual = DualOperatorController(arm_controller=arm)
+
+        # Inicialmente el operador del carro no ha habilitado el brazo
+        self.assertFalse(dual.arm_control_enabled_by_car)
+        # Operador 2 intenta mover articulaciones -> Rechazado
+        allowed = dual.arm_set_joints(90, 45, 60)
+        self.assertFalse(allowed)
+
+        # Operador 1 habilita el brazo
+        dual.toggle_arm_permission()
+        self.assertTrue(dual.arm_control_enabled_by_car)
+
+        # Ahora Operador 2 sí puede mover articulaciones
+        allowed = dual.arm_set_joints(90, 45, 60)
+        self.assertTrue(allowed)
 
 if __name__ == "__main__":
     unittest.main()

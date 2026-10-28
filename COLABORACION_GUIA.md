@@ -8,25 +8,16 @@ Esta guía explica el flujo exacto para que ambos desarrolladores trabajen en si
 
 Este es el método estándar cuando cada quien programa en su casa o en computadoras separadas.
 
-### Paso 1: Subir el proyecto a GitHub (Tú lo haces 1 sola vez)
-1. Ve a [GitHub](https://github.com/new) y crea un nuevo repositorio (por ejemplo, `Proyecto_Robotica_2`).
-2. En la terminal dentro de tu carpeta `C:\Users\gabri\Desktop\Proyecto_Robotica_2`, ejecuta:
-   ```bash
-   git add .
-   git commit -m "feat: arquitectura base y sistema de colaboracion"
-   git branch -M main
-   git remote add origin https://github.com/TU_USUARIO/Proyecto_Robotica_2.git
-   git push -u origin main
-   ```
-3. En la configuración del repositorio en GitHub (`Settings` -> `Collaborators`), añade el usuario de tu compañera.
+### Repositorio Oficial en GitHub:
+`https://github.com/gcarras21/Proyecto_Robotica_AGV_2026`
 
-### Paso 2: ¿Cómo entra ella? (Ella lo hace en su máquina)
-1. Tu compañera abre la terminal y clona el repositorio:
+### ¿Cómo entra ella? (Ella lo hace en su máquina una sola vez)
+1. Tu compañera abre su terminal y ejecuta:
    ```bash
-   git clone https://github.com/TU_USUARIO/Proyecto_Robotica_2.git
+   git clone https://github.com/gcarras21/Proyecto_Robotica_AGV_2026.git
    ```
-2. Abre la carpeta clonada en **Antigravity IDE** (`File` -> `Open Folder...`).
-3. ¡Listo! Su agente de Antigravity detectará automáticamente la carpeta `.agents/rules/` y respetará el protocolo de colaboración.
+2. Abre la carpeta clonada en su **Antigravity IDE** (`File` -> `Open Folder...`).
+3. ¡Listo! Su agente de Antigravity detectará en automático la carpeta `.agents/rules/` y respetará el protocolo de colaboración.
 
 ### Paso 3: ¿Cómo se actualizan los cambios?
 - **Antes de pedirle algo a su agente**, ella (o su agente) simplemente ejecuta:

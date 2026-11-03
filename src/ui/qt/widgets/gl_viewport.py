@@ -1,0 +1,578 @@
+"""
+Viewport 3D Industrial con Aceleración por GPU (OpenGL) para PyQt6.
+Renderiza a 60+ FPS la arena de 1m x 1m, el chasis móvil AGV con ruedas omnidireccionales
+60MM-K, y el brazo robótico articulado con cinemática directa conectada en tiempo real.
+Incluye cámara orbital interactiva (rotación, traslación y zoom con el ratón).
+"""
+
+import math
+import time
+import numpy as np
+from PyQt6.QtWidgets import QWidget
+from PyQt6.QtOpenGLWidgets import QOpenGLWidget
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPoint
+from PyQt6.QtGui import QPainter, QColor, QFont
+
+import OpenGL.GL as gl
+from OpenGL.GLU import gluPerspective, gluLookAt, gluNewQuadric, gluCylinder, gluDisk, gluSphere
+
+
+class GLRobotViewport(QOpenGLWidget):
+    camera_changed = pyqtSignal(float, float, float) # distance, yaw, pitch
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(400, 400)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+        # Parámetros de Cámara Orbital
+        self.camera_dist = 1400.0  # mm
+        self.camera_yaw = 45.0     # grados
+        self.camera_pitch = 30.0   # grados
+        self.camera_target = np.array([0.0, 0.0, 120.0], dtype=np.float32)
+
+        # Control del ratón
+        self.last_mouse_pos = QPoint()
+        self.mouse_mode = None  # 'rotate' o 'pan'
+
+        # Estados de Simulación
+        self.agv_x = 0.0
+        self.agv_y = 0.0
+        self.agv_theta = 0.0 # radianes
+        self.agv_trail = []  # Lista de (x, y)
+
+        # Puntos y matrices del brazo robótico (del módulo de cinemática)
+        self.arm_points = []
+        self.arm_matrices = {}
+        self.gripper_opening = 0.0 # 0 cerrado, 1 abierto
+
+        # Entorno y visión
+        self.obstacles = []
+        self.vision_target = None
+
+        # Medidor de FPS en tiempo real
+        self.fps = 60.0
+        self._frame_count = 0
+        self._last_fps_time = time.perf_counter()
+
+        # Quadric para primitivas cilíndricas/esféricas
+        self.quadric = None
+
+        # Timer a 60 FPS para refresco suave
+        self.render_timer = QTimer(self)
+        self.render_timer.timeout.connect(self.update)
+        self.render_timer.start(16) # ~60 FPS
+
+    def initializeGL(self):
+        """Inicializa el contexto y las capacidades OpenGL en la GPU."""
+        gl.glClearColor(0.102, 0.106, 0.149, 1.0) # #1A1B26 (Tokyo Night)
+        gl.glEnable(gl.GL_DEPTH_TEST)
+        gl.glDepthFunc(gl.GL_LEQUAL)
+        gl.glShadeModel(gl.GL_SMOOTH)
+        
+        # Mezcla alfa para transparencias
+        gl.glEnable(gl.GL_BLEND)
+        gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA)
+
+        # Antialiasing de líneas
+        gl.glEnable(gl.GL_LINE_SMOOTH)
+        gl.glHint(gl.GL_LINE_SMOOTH_HINT, gl.GL_NICEST)
+
+        # Iluminación
+        gl.glEnable(gl.GL_LIGHTING)
+        gl.glEnable(gl.GL_LIGHT0)
+        gl.glEnable(gl.GL_COLOR_MATERIAL)
+        gl.glColorMaterial(gl.GL_FRONT_AND_BACK, gl.GL_AMBIENT_AND_DIFFUSE)
+
+        # Luz blanca cenital con tinte cian suave
+        gl.glLightfv(gl.GL_LIGHT0, gl.GL_POSITION, [600.0, -800.0, 1500.0, 1.0])
+        gl.glLightfv(gl.GL_LIGHT0, gl.GL_DIFFUSE, [0.9, 0.92, 1.0, 1.0])
+        gl.glLightfv(gl.GL_LIGHT0, gl.GL_AMBIENT, [0.25, 0.27, 0.35, 1.0])
+        gl.glLightfv(gl.GL_LIGHT0, gl.GL_SPECULAR, [0.4, 0.4, 0.5, 1.0])
+
+        self.quadric = gluNewQuadric()
+
+    def resizeGL(self, w, h):
+        """Ajusta la matriz de proyección con relación de aspecto correcta."""
+        if h == 0:
+            h = 1
+        gl.glViewport(0, 0, w, h)
+        gl.glMatrixMode(gl.GL_PROJECTION)
+        gl.glLoadIdentity()
+        aspect = float(w) / float(h)
+        gluPerspective(45.0, aspect, 10.0, 8000.0)
+        gl.glMatrixMode(gl.GL_MODELVIEW)
+
+    def paintGL(self):
+        """Dibuja todos los elementos de la escena por GPU."""
+        gl.glClear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
+        gl.glLoadIdentity()
+
+        # 1. Configurar Cámara Orbital
+        rad_yaw = math.radians(self.camera_yaw)
+        rad_pitch = math.radians(self.camera_pitch)
+        cam_x = self.camera_target[0] + self.camera_dist * math.cos(rad_pitch) * math.sin(rad_yaw)
+        cam_y = self.camera_target[1] - self.camera_dist * math.cos(rad_pitch) * math.cos(rad_yaw)
+        cam_z = self.camera_target[2] + self.camera_dist * math.sin(rad_pitch)
+
+        gluLookAt(
+            cam_x, cam_y, cam_z,
+            self.camera_target[0], self.camera_target[1], self.camera_target[2],
+            0.0, 0.0, 1.0
+        )
+
+        # 2. Arena 1.0 m x 1.0 m (1000 mm x 1000 mm)
+        self._draw_arena()
+
+        # 3. Rastro de Odometría del AGV
+        self._draw_trail()
+
+        # 4. Chasis AGV y Ruedas Omnidireccionales 60MM-K
+        self._draw_agv()
+
+        # 5. Brazo Robótico (Cinemática Directa en el marco global del AGV)
+        self._draw_arm()
+
+        # 6. Obstáculos y Target de Visión
+        self._draw_environment()
+
+        # Medición de FPS
+        self._frame_count += 1
+        now = time.perf_counter()
+        if now - self._last_fps_time >= 0.5:
+            self.fps = self._frame_count / (now - self._last_fps_time)
+            self._frame_count = 0
+            self._last_fps_time = now
+
+    def paintEvent(self, event):
+        """Sobrescribe paintEvent para superponer el HUD / Telemetría en 2D."""
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        # Badge de FPS y Telemetría en esquina superior izquierda
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(22, 22, 30, 200))
+        painter.drawRoundedRect(10, 10, 240, 75, 8, 8)
+
+        # Texto HUD
+        painter.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        painter.setPen(QColor("#7AA2F7"))
+        painter.drawText(20, 30, f"RENDER GPU: {self.fps:.1f} FPS")
+
+        painter.setFont(QFont("Segoe UI", 9))
+        painter.setPen(QColor("#C0CAF5"))
+        painter.drawText(20, 50, f"AGV: X={self.agv_x:.1f} | Y={self.agv_y:.1f} mm")
+        painter.drawText(20, 68, f"Orientación: {math.degrees(self.agv_theta):.1f}°")
+
+        # Ayuda de controles en esquina inferior derecha
+        painter.setFont(QFont("Segoe UI", 8))
+        painter.setPen(QColor("#787C99"))
+        hint = "Clic Izq: Orbitar | Clic Der: Paneo | Rueda: Zoom | Doble Clic: Reset"
+        w_hint = painter.fontMetrics().horizontalAdvance(hint)
+        painter.drawText(self.width() - w_hint - 12, self.height() - 10, hint)
+
+        painter.end()
+
+    # =========================================================================
+    # DIBUJO DE ELEMENTOS EN 3D (OPENGL)
+    # =========================================================================
+    def _draw_arena(self):
+        """Dibuja la pista de 1m x 1m con cuadrícula y muros perimetrales."""
+        gl.glDisable(gl.GL_LIGHTING)
+
+        # 1. Cuadrícula del piso (intervalos de 100 mm de -500 a +500)
+        gl.glLineWidth(1.0)
+        gl.glColor4f(0.184, 0.208, 0.286, 0.6) # #2F3549
+        gl.glBegin(gl.GL_LINES)
+        for i in range(-500, 501, 100):
+            # Líneas Y
+            gl.glVertex3f(float(i), -500.0, 0.0)
+            gl.glVertex3f(float(i), 500.0, 0.0)
+            # Líneas X
+            gl.glVertex3f(-500.0, float(i), 0.0)
+            gl.glVertex3f(500.0, float(i), 0.0)
+        gl.glEnd()
+
+        # 2. Ejes principales en el centro (X=0, Y=0)
+        gl.glLineWidth(2.0)
+        gl.glColor4f(0.255, 0.282, 0.408, 0.9)
+        gl.glBegin(gl.GL_LINES)
+        gl.glVertex3f(-500.0, 0.0, 0.1)
+        gl.glVertex3f(500.0, 0.0, 0.1)
+        gl.glVertex3f(0.0, -500.0, 0.1)
+        gl.glVertex3f(0.0, 500.0, 0.1)
+        gl.glEnd()
+
+        # 3. Muros delimitadores de la arena (Paredes de altura 45 mm)
+        gl.glEnable(gl.GL_LIGHTING)
+        gl.glColor4f(0.141, 0.157, 0.231, 0.4) # Muros translúcidos
+        h_wall = 45.0
+        # Dibujar 4 paredes
+        self._draw_quad_wall(-500, -500, 500, -500, h_wall)
+        self._draw_quad_wall(500, -500, 500, 500, h_wall)
+        self._draw_quad_wall(500, 500, -500, 500, h_wall)
+        self._draw_quad_wall(-500, 500, -500, -500, h_wall)
+
+        # Marco perimetral brillante en borde superior e inferior
+        gl.glDisable(gl.GL_LIGHTING)
+        gl.glLineWidth(2.5)
+        gl.glColor3f(0.478, 0.635, 0.969) # #7AA2F7
+        gl.glBegin(gl.GL_LINE_LOOP)
+        gl.glVertex3f(-500.0, -500.0, h_wall)
+        gl.glVertex3f(500.0, -500.0, h_wall)
+        gl.glVertex3f(500.0, 500.0, h_wall)
+        gl.glVertex3f(-500.0, 500.0, h_wall)
+        gl.glEnd()
+
+        # Eje de referencia en la esquina (-470, -470, 5)
+        self._draw_axes(-470, -470, 5, length=80.0)
+
+        gl.glEnable(gl.GL_LIGHTING)
+
+    def _draw_quad_wall(self, x1, y1, x2, y2, h):
+        gl.glBegin(gl.GL_QUADS)
+        gl.glNormal3f(0.0, 0.0, 1.0)
+        gl.glVertex3f(x1, y1, 0.0)
+        gl.glVertex3f(x2, y2, 0.0)
+        gl.glVertex3f(x2, y2, h)
+        gl.glVertex3f(x1, y1, h)
+        gl.glEnd()
+
+    def _draw_axes(self, x, y, z, length=80.0):
+        gl.glPushMatrix()
+        gl.glTranslatef(x, y, z)
+        gl.glLineWidth(3.0)
+        gl.glBegin(gl.GL_LINES)
+        # X: Rojo
+        gl.glColor3f(0.969, 0.463, 0.557)
+        gl.glVertex3f(0, 0, 0)
+        gl.glVertex3f(length, 0, 0)
+        # Y: Verde
+        gl.glColor3f(0.620, 0.808, 0.416)
+        gl.glVertex3f(0, 0, 0)
+        gl.glVertex3f(0, length, 0)
+        # Z: Azul
+        gl.glColor3f(0.478, 0.635, 0.969)
+        gl.glVertex3f(0, 0, 0)
+        gl.glVertex3f(0, 0, length)
+        gl.glEnd()
+        gl.glPopMatrix()
+
+    def _draw_trail(self):
+        """Dibuja el rastro de la trayectoria del AGV en el piso."""
+        if len(self.agv_trail) < 2:
+            return
+        gl.glDisable(gl.GL_LIGHTING)
+        gl.glLineWidth(2.5)
+        gl.glColor4f(0.486, 0.804, 1.0, 0.85) # #7DCFFF
+        gl.glBegin(gl.GL_LINE_STRIP)
+        for tx, ty in self.agv_trail:
+            gl.glVertex3f(tx, ty, 2.0)
+        gl.glEnd()
+        gl.glEnable(gl.GL_LIGHTING)
+
+    def _draw_agv(self):
+        """Renderiza el chasis móvil AGV y las 4 ruedas omnidireccionales."""
+        gl.glPushMatrix()
+        # Posición y orientación global del AGV
+        gl.glTranslatef(self.agv_x, self.agv_y, 0.0)
+        gl.glRotatef(math.degrees(self.agv_theta), 0.0, 0.0, 1.0)
+
+        # 1. Chasis Box (240 x 180 x 45 mm, elevado a Z=15 mm)
+        l, w, h = 240.0, 180.0, 45.0
+        z_base = 15.0
+        gl.glPushMatrix()
+        gl.glTranslatef(0.0, 0.0, z_base + h / 2.0)
+        
+        # Color del chasis: Tokyo Night Surface Deep Navy
+        gl.glColor3f(0.141, 0.157, 0.231) # #24283B
+        self._draw_box(l, w, h)
+
+        # Cubierta superior decorativa en azul cobalto
+        gl.glPushMatrix()
+        gl.glTranslatef(0.0, 0.0, h/2.0 + 0.5)
+        gl.glColor3f(0.184, 0.208, 0.286)
+        self._draw_box(l * 0.92, w * 0.92, 1.0)
+        gl.glPopMatrix()
+
+        # Flecha de orientación frontal naranja
+        gl.glDisable(gl.GL_LIGHTING)
+        gl.glColor3f(1.0, 0.620, 0.392) # #FF9E64
+        gl.glLineWidth(3.5)
+        gl.glBegin(gl.GL_LINES)
+        gl.glVertex3f(0.0, 0.0, h/2.0 + 2.0)
+        gl.glVertex3f(l/2.0 + 25.0, 0.0, h/2.0 + 2.0)
+        # Punta de flecha
+        gl.glVertex3f(l/2.0 + 25.0, 0.0, h/2.0 + 2.0)
+        gl.glVertex3f(l/2.0 + 10.0, -15.0, h/2.0 + 2.0)
+        gl.glVertex3f(l/2.0 + 25.0, 0.0, h/2.0 + 2.0)
+        gl.glVertex3f(l/2.0 + 10.0, 15.0, h/2.0 + 2.0)
+        gl.glEnd()
+        gl.glEnable(gl.GL_LIGHTING)
+
+        gl.glPopMatrix() # Fin Chasis
+
+        # 2. Ruedas Omnidireccionales 60MM-K (Radio 30mm, Ancho 24mm)
+        wheel_r = 30.0
+        wheel_w = 24.0
+        wheel_locs = [
+            (l/2.0 - 38.0,  w/2.0 + 12.0), # Delantera Izquierda
+            (l/2.0 - 38.0, -w/2.0 - 12.0), # Delantera Derecha
+            (-l/2.0 + 38.0, w/2.0 + 12.0), # Trasera Izquierda
+            (-l/2.0 + 38.0, -w/2.0 - 12.0) # Trasera Derecha
+        ]
+
+        for wx, wy in wheel_locs:
+            gl.glPushMatrix()
+            gl.glTranslatef(wx, wy, wheel_r)
+            # Orientar rueda perpendicular al eje Y
+            gl.glRotatef(90.0, 1.0, 0.0, 0.0)
+
+            # Neumático/Rodillo Amarillo 60MM-K (#FFCC00)
+            gl.glColor3f(1.0, 0.8, 0.0)
+            gluCylinder(self.quadric, wheel_r, wheel_r, wheel_w, 24, 1)
+            gluDisk(self.quadric, wheel_r * 0.45, wheel_r, 24, 1)
+            gl.glPushMatrix()
+            gl.glTranslatef(0.0, 0.0, wheel_w)
+            gluDisk(self.quadric, wheel_r * 0.45, wheel_r, 24, 1)
+            gl.glPopMatrix()
+
+            # Núcleo y Rodillos Oscuros (#1A1B26)
+            gl.glColor3f(0.102, 0.106, 0.149)
+            gluCylinder(self.quadric, wheel_r * 0.45, wheel_r * 0.45, wheel_w + 1.0, 16, 1)
+            gluDisk(self.quadric, 0.0, wheel_r * 0.45, 16, 1)
+            gl.glPushMatrix()
+            gl.glTranslatef(0.0, 0.0, wheel_w + 1.0)
+            gluDisk(self.quadric, 0.0, wheel_r * 0.45, 16, 1)
+            gl.glPopMatrix()
+
+            gl.glPopMatrix()
+
+        gl.glPopMatrix() # Fin AGV
+
+    def _draw_box(self, dx, dy, dz):
+        """Dibuja una caja 3D sólida centrada."""
+        hx, hy, hz = dx / 2.0, dy / 2.0, dz / 2.0
+        gl.glBegin(gl.GL_QUADS)
+        # Frontal (+X)
+        gl.glNormal3f(1.0, 0.0, 0.0)
+        gl.glVertex3f(hx, -hy, -hz); gl.glVertex3f(hx, hy, -hz)
+        gl.glVertex3f(hx, hy, hz);   gl.glVertex3f(hx, -hy, hz)
+        # Trasera (-X)
+        gl.glNormal3f(-1.0, 0.0, 0.0)
+        gl.glVertex3f(-hx, hy, -hz); gl.glVertex3f(-hx, -hy, -hz)
+        gl.glVertex3f(-hx, -hy, hz); gl.glVertex3f(-hx, hy, hz)
+        # Derecha (+Y)
+        gl.glNormal3f(0.0, 1.0, 0.0)
+        gl.glVertex3f(hx, hy, -hz);  gl.glVertex3f(-hx, hy, -hz)
+        gl.glVertex3f(-hx, hy, hz);  gl.glVertex3f(hx, hy, hz)
+        # Izquierda (-Y)
+        gl.glNormal3f(0.0, -1.0, 0.0)
+        gl.glVertex3f(-hx, -hy, -hz); gl.glVertex3f(hx, -hy, -hz)
+        gl.glVertex3f(hx, -hy, hz);   gl.glVertex3f(-hx, -hy, hz)
+        # Superior (+Z)
+        gl.glNormal3f(0.0, 0.0, 1.0)
+        gl.glVertex3f(-hx, -hy, hz); gl.glVertex3f(hx, -hy, hz)
+        gl.glVertex3f(hx, hy, hz);   gl.glVertex3f(-hx, hy, hz)
+        # Inferior (-Z)
+        gl.glNormal3f(0.0, 0.0, -1.0)
+        gl.glVertex3f(-hx, hy, -hz); gl.glVertex3f(hx, hy, -hz)
+        gl.glVertex3f(hx, -hy, -hz); gl.glVertex3f(-hx, -hy, -hz)
+        gl.glEnd()
+
+    def _draw_arm(self):
+        """Renderiza el brazo robótico montado sobre la cubierta del AGV (Z=60mm)."""
+        if not self.arm_points or len(self.arm_points) < 5:
+            return
+
+        gl.glPushMatrix()
+        # Marco del AGV
+        gl.glTranslatef(self.agv_x, self.agv_y, 60.0) # Cubierta del chasis
+        gl.glRotatef(math.degrees(self.agv_theta), 0.0, 0.0, 1.0)
+
+        # 1. Base del Brazo (Turntable)
+        gl.glColor3f(0.184, 0.208, 0.286)
+        gl.glPushMatrix()
+        gl.glTranslatef(0.0, 0.0, 0.0)
+        gluCylinder(self.quadric, 38.0, 32.0, 40.0, 24, 2)
+        gluDisk(self.quadric, 0.0, 38.0, 24, 1)
+        gl.glPopMatrix()
+
+        # 2. Articulaciones (Cilindros de articulación púrpuras) y Eslabones
+        pts = self.arm_points
+
+        # Eslabón Base a Hombro
+        self._draw_link_cylinder(pts[0], pts[1], radius=15.0, color=(0.75, 0.78, 0.96))
+        # Eslabón Hombro a Codo
+        self._draw_link_cylinder(pts[1], pts[2], radius=14.0, color=(0.75, 0.78, 0.96))
+        # Eslabón Codo a Muñeca
+        self._draw_link_cylinder(pts[2], pts[3], radius=12.0, color=(0.75, 0.78, 0.96))
+        # Eslabón Muñeca a End-Effector
+        self._draw_link_cylinder(pts[3], pts[4], radius=10.0, color=(0.75, 0.78, 0.96))
+
+        # Esferas/Cilindros de Articulación (#BB9AF7)
+        for i, p in enumerate(pts[:5]):
+            gl.glPushMatrix()
+            gl.glTranslatef(p[0], p[1], p[2])
+            gl.glColor3f(0.733, 0.604, 0.969) # #BB9AF7
+            gluSphere(self.quadric, 18.0 if i < 3 else 14.0, 20, 20)
+            gl.glPopMatrix()
+
+        # 3. Garra Mecánica (2 dedos que abren/cierran)
+        p_ee = pts[4]
+        gl.glPushMatrix()
+        gl.glTranslatef(p_ee[0], p_ee[1], p_ee[2])
+        # Base de garra
+        gl.glColor3f(0.255, 0.282, 0.408)
+        self._draw_box(16.0, 36.0, 16.0)
+        
+        # Dedos de la garra
+        gl.glColor3f(0.478, 0.635, 0.969)
+        gap = 8.0 + (self.gripper_opening * 24.0) # gap entre dedos
+        # Dedo Izquierdo
+        gl.glPushMatrix()
+        gl.glTranslatef(18.0, gap / 2.0 + 3.0, 0.0)
+        self._draw_box(30.0, 6.0, 12.0)
+        gl.glPopMatrix()
+        # Dedo Derecho
+        gl.glPushMatrix()
+        gl.glTranslatef(18.0, -gap / 2.0 - 3.0, 0.0)
+        self._draw_box(30.0, 6.0, 12.0)
+        gl.glPopMatrix()
+
+        gl.glPopMatrix()
+
+        gl.glPopMatrix() # Fin Arm
+
+    def _draw_link_cylinder(self, p1, p2, radius=12.0, color=(0.8, 0.8, 0.9)):
+        """Conecta dos puntos 3D con un cilindro OpenGL orientado."""
+        v = np.array(p2) - np.array(p1)
+        length = float(np.linalg.norm(v))
+        if length < 1e-3:
+            return
+
+        gl.glPushMatrix()
+        gl.glTranslatef(p1[0], p1[1], p1[2])
+
+        # Orientación con respecto al eje Z por defecto
+        vz = v / length
+        ax = -vz[1]
+        ay = vz[0]
+        az = 0.0
+        angle = math.degrees(math.acos(np.clip(vz[2], -1.0, 1.0)))
+
+        axis_norm = math.sqrt(ax*ax + ay*ay)
+        if axis_norm > 1e-4:
+            gl.glRotatef(angle, ax / axis_norm, ay / axis_norm, 0.0)
+        elif vz[2] < 0.0:
+            gl.glRotatef(180.0, 1.0, 0.0, 0.0)
+
+        gl.glColor3f(*color)
+        gluCylinder(self.quadric, radius, radius, length, 16, 2)
+        gl.glPopMatrix()
+
+    def _draw_environment(self):
+        """Renderiza obstáculos y objetivos de visión."""
+        # Obstáculos cilíndricos/esféricos en la arena
+        for obs in self.obstacles:
+            c = obs.get('center', (0, 0, 0))
+            r = obs.get('radius', 30.0)
+            gl.glPushMatrix()
+            gl.glTranslatef(c[0], c[1], c[2])
+            gl.glColor4f(0.969, 0.463, 0.557, 0.6) # Rojo Tokio translúcido
+            gluSphere(self.quadric, r, 20, 20)
+            gl.glPopMatrix()
+
+        # Objetivo de Visión (Pick target)
+        if self.vision_target:
+            tx, ty, tz = self.vision_target
+            gl.glPushMatrix()
+            gl.glTranslatef(tx, ty, tz)
+            gl.glColor3f(1.0, 0.620, 0.392) # Naranja brillante
+            gluSphere(self.quadric, 15.0, 16, 16)
+            gl.glPopMatrix()
+
+    # =========================================================================
+    # EVENTOS DEL RATÓN: CÁMARA ORBITAL INTERACTIVA
+    # =========================================================================
+    def mousePressEvent(self, event):
+        self.last_mouse_pos = event.pos()
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.mouse_mode = 'rotate'
+        elif event.button() == Qt.MouseButton.RightButton:
+            self.mouse_mode = 'pan'
+
+    def mouseMoveEvent(self, event):
+        dx = event.pos().x() - self.last_mouse_pos.x()
+        dy = event.pos().y() - self.last_mouse_pos.y()
+        self.last_mouse_pos = event.pos()
+
+        if self.mouse_mode == 'rotate':
+            self.camera_yaw = (self.camera_yaw - dx * 0.4) % 360.0
+            self.camera_pitch = max(5.0, min(85.0, self.camera_pitch + dy * 0.4))
+            self.camera_changed.emit(self.camera_dist, self.camera_yaw, self.camera_pitch)
+        elif self.mouse_mode == 'pan':
+            # Paneo en el plano de la cámara
+            rad_yaw = math.radians(self.camera_yaw)
+            forward = np.array([math.cos(rad_yaw), math.sin(rad_yaw), 0.0])
+            right = np.array([math.sin(rad_yaw), -math.cos(rad_yaw), 0.0])
+            scale = self.camera_dist * 0.001
+            self.camera_target += (right * (-dx * scale) + np.array([0, 0, 1]) * (dy * scale))
+
+    def mouseReleaseEvent(self, event):
+        self.mouse_mode = None
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        # Zoom suave
+        self.camera_dist = max(300.0, min(4000.0, self.camera_dist - delta * 0.8))
+        self.camera_changed.emit(self.camera_dist, self.camera_yaw, self.camera_pitch)
+
+    def mouseDoubleClickEvent(self, event):
+        """Doble clic para restablecer la cámara a la vista isométrica predeterminada."""
+        self.reset_camera()
+
+    # =========================================================================
+    # MÉTODOS PÚBLICOS DE ACTUALIZACIÓN
+    # =========================================================================
+    def set_agv_pose(self, x: float, y: float, theta_rad: float):
+        """Actualiza la postura del AGV y añade al rastro."""
+        self.agv_x = x
+        self.agv_y = y
+        self.agv_theta = theta_rad
+        self.agv_trail.append((x, y))
+        if len(self.agv_trail) > 200:
+            self.agv_trail.pop(0)
+
+    def set_arm_state(self, points, matrices=None, gripper_val=0.0):
+        """Actualiza los puntos cinemáticos del brazo robótico."""
+        self.arm_points = points
+        if matrices is not None:
+            self.arm_matrices = matrices
+        self.gripper_opening = float(gripper_val)
+
+    def reset_camera(self):
+        """Restablece la cámara orbital a la perspectiva isométrica estándar."""
+        self.camera_dist = 1400.0
+        self.camera_yaw = 45.0
+        self.camera_pitch = 30.0
+        self.camera_target = np.array([0.0, 0.0, 120.0], dtype=np.float32)
+        self.camera_changed.emit(self.camera_dist, self.camera_yaw, self.camera_pitch)
+
+    def set_camera_preset(self, preset: str):
+        """Vistas predefinidas: 'isometric', 'top', 'front', 'side'."""
+        if preset == 'top':
+            self.camera_yaw = 0.0
+            self.camera_pitch = 89.9
+        elif preset == 'front':
+            self.camera_yaw = 0.0
+            self.camera_pitch = 10.0
+        elif preset == 'side':
+            self.camera_yaw = 90.0
+            self.camera_pitch = 10.0
+        else: # isometric
+            self.camera_yaw = 45.0
+            self.camera_pitch = 30.0
+        self.camera_changed.emit(self.camera_dist, self.camera_yaw, self.camera_pitch)
+

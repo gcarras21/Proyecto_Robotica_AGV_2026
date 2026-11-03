@@ -33,20 +33,47 @@ BLOCK_HEIGHT = 20.0       # Altura del cubo a agarrar (0.0 apaga la compensació
 # --- Hardware de la Garra ---
 MAX_GRIPPER_WIDTH = 45.0  # Apertura máxima de la garra en milímetros (4.5 cm)
 
-# --- Configuración del Carro Móvil (AGV Base Diferencial 2-DOF) ---
-ROVER_WHEEL_RADIUS = 32.5       # Radio de la rueda en mm (r = 32.5 mm -> Diametro 65 mm)
-ROVER_TRACK_GAUGE = 180.0       # Distancia entre ruedas (L) en mm
-ROVER_ENCODER_CPR = 330         # Pulsos por revolucion del eje tras reductora (>= 300 segun rubrica)
-ROVER_MAX_LINEAR_SPEED = 300.0  # Velocidad lineal maxima en mm/s
-ROVER_MAX_ANGULAR_SPEED = 2.5   # Velocidad angular maxima en rad/s
+# --- Configuración del Carro Móvil (AGV) & Pista de Pruebas ---
+ARENA_SIZE_X = 1000.0       # Ancho de la arena en mm (1.0 metro)
+ARENA_SIZE_Y = 1000.0       # Largo de la arena en mm (1.0 metro)
+ARENA_LIMIT_X = (-500.0, 500.0) # Límites en X centrados en (0,0)
+ARENA_LIMIT_Y = (-500.0, 500.0) # Límites en Y centrados en (0,0)
 
-# --- Sistema de Control Dual (2 Personas / 2 Gamepads) ---
-# Operador 1: Carro (Maestro) - Mueve el chasis, habilita/deshabilita el brazo y dispara Pick & Place
-# Operador 2: Brazo (Subordinado) - Mueve articulaciones / TCP solo con autorizacion de Op 1
+# Chasis AGV & Ruedas Omnidireccionales 60MM-K
+AGV_CHASSIS_LENGTH = 240.0  # Longitud del chasis en mm
+AGV_CHASSIS_WIDTH = 180.0   # Ancho del chasis en mm
+AGV_CHASSIS_HEIGHT = 45.0   # Altura de la base del chasis en mm
+ARM_MOUNT_OFFSET = (0.0, 0.0, 45.0) # Montaje del brazo sobre la cubierta superior
+
+# Ruedas 60MM-K (4 motores DC controlados por 2x Puentes H TB6612FNG)
+ROVER_WHEEL_RADIUS = 30.0   # Radio de la rueda 60MM-K en mm (Diámetro 60 mm)
+ROVER_TRACK_GAUGE = 180.0   # Distancia entre centros de rueda en mm
+ROVER_WHEELBASE = 160.0     # Distancia longitudinal entre ejes de rueda en mm
+ROVER_ENCODER_CPR = 330     # Pulsos por revolución tras reductora
+ROVER_MAX_LINEAR_SPEED = 280.0  # Velocidad lineal máxima en mm/s
+ROVER_MAX_ANGULAR_SPEED = 2.2   # Velocidad angular máxima en rad/s
+
+# --- Sistema de Control Dual (2 Mandos Xbox por Bluetooth) ---
+# Mando 1: AGV / Maestro (R2 Avanzar, L2 Reversa, Stick Izq Giro, A Pick Visión, X Permiso Brazo)
+# Mando 2: Brazo Robótico / Subordinado (Depende del permiso activado por Mando 1)
 DUAL_OPERATOR_CONFIG = {
-    'rover_gamepad_id': 0,      # ID del Gamepad para el Operador del Carro
-    'arm_gamepad_id': 1,        # ID del Gamepad para el Operador del Brazo
+    'default_agv_slot': 0,      # Ranura XInput por defecto para el Operador del Carro
+    'default_arm_slot': 1,      # Ranura XInput por defecto para el Operador del Brazo
+    'trigger_deadzone': 0.08,   # Zona muerta para gatillos analógicos L2 / R2
+    'stick_deadzone': 0.18,     # Zona muerta para joysticks analógicos
     'dead_man_switch_required': True
+}
+
+# --- Arquitectura de Hardware Futura (Referencia de Transición) ---
+# AGV: 4 Ruedas Omnidireccionales 60MM-K + 4 Motores DC + 2x Puentes H TB6612FNG
+# Brazo:
+#   - Base y Hombro: Motores a pasos con sensores de Efecto Hall (posicionamiento absoluto)
+#   - Codo, Muñeca Pitch, Muñeca Yaw y Garra: 4 Servomotores PWM estándar
+HARDWARE_PROFILE = {
+    'agv_motor_drivers': '2x TB6612FNG',
+    'agv_wheels': '4x 60MM-K Omnidirectional Wheels',
+    'arm_stepper_joints': ['Base', 'Hombro'],  # Con sensores Hall
+    'arm_servo_joints': ['Codo', 'Pitch', 'Yaw', 'Gripper']
 }
 
 # --- Capsula Victima (Search & Rescue Mission Profile) ---

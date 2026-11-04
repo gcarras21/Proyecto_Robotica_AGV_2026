@@ -746,11 +746,22 @@ class IndustrialPendantWindow(QMainWindow):
         if not self.arm_authorized:
             return
 
+        s1, s2, s3, s4 = [self.servos[k] for k in ['B', 'H', 'C', 'P']]
+        curr_x, curr_y, curr_z, curr_pitch = self.kin.get_ee_pose(s1, s2, s3, s4, 90)
+
+        # Ancla de seguridad: si el target se alejó más de 15 mm de la pose real del brazo
+        # (por ejemplo, al topar con los límites físicos), resincronizamos el target para evitar que se desboque.
+        dist = math.sqrt((self.target_x - curr_x)**2 + (self.target_y - curr_y)**2 + (self.target_z - curr_z)**2)
+        if dist > 15.0:
+            self.target_x = curr_x
+            self.target_y = curr_y
+            self.target_z = curr_z
+            self.target_pitch = curr_pitch
+
         nx = max(10.0, self.target_x + dx)
         ny = self.target_y + dy
         nz = max(-30.0, self.target_z + dz)
 
-        s1, s2, s3, s4 = [self.servos[k] for k in ['B', 'H', 'C', 'P']]
         angles = self.kin.inverse_kinematics_iterative(nx, ny, nz, self.target_pitch, s1, s2, s3, s4)
         if angles:
             self.target_x, self.target_y, self.target_z = nx, ny, nz
@@ -764,22 +775,37 @@ class IndustrialPendantWindow(QMainWindow):
 
     @pyqtSlot(int, int)
     def on_arm_wrist_cmd(self, d_pitch, d_yaw):
-        """Ajusta pitch y yaw de muñeca con el D-Pad del Mando 2."""
+        """Ajusta pitch y yaw de muñeca con el D-Pad del Mando 2 en espacio articular directo."""
         if not self.arm_authorized:
             return
 
+        # D-Pad Arriba / Abajo: Modifica el servo de Pitch (P) directamente
         if d_pitch != 0:
-            npitch = max(-90.0, min(90.0, self.target_pitch + d_pitch))
-            self.target_pitch = npitch
-            self.spin_pitch.setValue(npitch)
-            self.execute_direct_ik()
+            p_val = max(0, min(180, self.servos['P'] + d_pitch))
+            if p_val != self.servos['P']:
+                self.servos['P'] = p_val
+                self.joint_sliders['P'].blockSignals(True)
+                self.joint_sliders['P'].setValue(p_val)
+                self.joint_sliders['P'].blockSignals(False)
+                self.send_servo_command('P', p_val)
 
+                # Re-sincronizar target cartesiano para que la IK no pelee contra este movimiento manual
+                s1, s2, s3 = self.servos['B'], self.servos['H'], self.servos['C']
+                curr_x, curr_y, curr_z, curr_pitch = self.kin.get_ee_pose(s1, s2, s3, p_val, 90)
+                self.target_x, self.target_y, self.target_z = curr_x, curr_y, curr_z
+                self.target_pitch = curr_pitch
+                self.update_robot_state()
+
+        # D-Pad Izquierda / Derecha: Modifica el servo de Yaw / Roll (Y) directamente
         if d_yaw != 0:
-            nyaw = max(0, min(180, self.servos['Y'] + d_yaw))
-            self.servos['Y'] = nyaw
-            self.joint_sliders['Y'].setValue(nyaw)
-            self.send_servo_command('Y', nyaw)
-            self.update_robot_state()
+            y_val = max(0, min(180, self.servos['Y'] + d_yaw))
+            if y_val != self.servos['Y']:
+                self.servos['Y'] = y_val
+                self.joint_sliders['Y'].blockSignals(True)
+                self.joint_sliders['Y'].setValue(y_val)
+                self.joint_sliders['Y'].blockSignals(False)
+                self.send_servo_command('Y', y_val)
+                self.update_robot_state()
 
         self.lbl_m2_dpad.setText(f"[ D-Pad ] Pitch: {self.target_pitch:.1f}° | Yaw: {self.servos['Y']}°")
 

@@ -176,3 +176,4 @@ class AGVArena2DWidget(QWidget):
         painter.drawText(22, 90, f"TB6612FNG: ωL={self.w_fl:.1f} | ωR={self.w_fr:.1f} rad/s")
 
         painter.end()
+

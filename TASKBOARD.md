@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Reparar suavidad y sincronizacion de brazo con Mando 2 | `src/ui/qt/workers/gamepad_worker.py`, `src/ui/qt/main_window.py` | 2026-11-04 |
 | Gabriel | Integracion de mapa 2D de arena y telemetria 4 ruedas AGV | `src/ui/qt/main_window.py` | 2026-11-03 |
 | Gabriel | Verificacion de respaldo y bloqueo | `config.py` | 2026-11-03 |
 | Gabriel | Suite Industrial PyQt6 con Viewport GPU 60 FPS y control multihilo dual | `main_qt.py`, `src/ui/qt/*` | 2026-11-03 |

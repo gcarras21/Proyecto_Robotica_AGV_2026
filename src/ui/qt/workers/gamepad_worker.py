@@ -37,7 +37,9 @@ class GamepadWorker(QThread):
         self.m2_x_prev = False
         self.m2_a_prev = False
 
-        # Temporizadores de vibración háptica
+        # Temporizadores de control de velocidad y vibración
+        self._last_ik_time = 0.0
+        self._last_dpad_time = 0.0
         self._vibrating_slots = {}
 
     def run(self):
@@ -136,28 +138,34 @@ class GamepadWorker(QThread):
 
                         # Solo operar si Mando 1 otorgó permiso
                         if self.arm_authorized:
-                            # Movimiento Cartesiano (X / Y / Z)
-                            if lx2 != 0.0 or ly2 != 0.0 or ry2 != 0.0:
+                            now_t = time.perf_counter()
+
+                            # Movimiento Cartesiano (X / Y / Z) regulado a 30 Hz suaves (~33 ms)
+                            if (lx2 != 0.0 or ly2 != 0.0 or ry2 != 0.0) and (now_t - self._last_ik_time >= 0.032):
+                                self._last_ik_time = now_t
                                 # Priorizar eje dominante
                                 if abs(lx2) > abs(ly2):
                                     ly2 = 0.0
                                 else:
                                     lx2 = 0.0
-                                dx = ly2 * 4.0   # Avance frontal
-                                dy = -lx2 * 4.0  # Desplazamiento lateral
-                                dz = ry2 * 4.0   # Elevación Z
+                                # Paso suave de 2.2 mm por tick (~65 mm/s continuo, idéntico a la versión previa)
+                                dx = ly2 * 2.2   # Avance frontal
+                                dy = -lx2 * 2.2  # Desplazamiento lateral
+                                dz = ry2 * 2.2   # Elevación Z
                                 self.arm_cartesian_cmd.emit(dx, dy, dz)
 
-                            # D-Pad para Orientación de Muñeca (Pitch y Yaw)
-                            dp_up = btns2.get('DPAD_UP', False)
-                            dp_down = btns2.get('DPAD_DOWN', False)
-                            dp_left = btns2.get('DPAD_LEFT', False)
-                            dp_right = btns2.get('DPAD_RIGHT', False)
+                            # D-Pad para Orientación de Muñeca (Pitch y Yaw) regulado a 25 Hz
+                            if now_t - self._last_dpad_time >= 0.040:
+                                dp_up = btns2.get('DPAD_UP', False)
+                                dp_down = btns2.get('DPAD_DOWN', False)
+                                dp_left = btns2.get('DPAD_LEFT', False)
+                                dp_right = btns2.get('DPAD_RIGHT', False)
 
-                            d_pitch = (2 if dp_up else 0) - (2 if dp_down else 0)
-                            d_yaw = (3 if dp_left else 0) - (3 if dp_right else 0)
-                            if d_pitch != 0 or d_yaw != 0:
-                                self.arm_wrist_cmd.emit(d_pitch, d_yaw)
+                                d_pitch = (2 if dp_up else 0) - (2 if dp_down else 0)
+                                d_yaw = (3 if dp_left else 0) - (3 if dp_right else 0)
+                                if d_pitch != 0 or d_yaw != 0:
+                                    self._last_dpad_time = now_t
+                                    self.arm_wrist_cmd.emit(d_pitch, d_yaw)
 
                             # Botón A: Abrir / Cerrar Garra
                             m2_a = btns2.get('A', False)

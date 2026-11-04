@@ -101,14 +101,14 @@ class IndustrialPendantWindow(QMainWindow):
         self.update_robot_state()
 
     def _init_ui(self):
-        """Construye el layout principal con barra superior, panel lateral y pestañas."""
+        """Construye el layout principal con barra superior compacta, panel lateral y pestañas."""
         central_widget = QWidget(self)
         self.setCentralWidget(central_widget)
         main_layout = QVBoxLayout(central_widget)
-        main_layout.setContentsMargins(12, 10, 12, 12)
-        main_layout.setSpacing(10)
+        main_layout.setContentsMargins(8, 8, 8, 8)
+        main_layout.setSpacing(6)
 
-        # 1. Barra Superior de Estado y Seguridad
+        # 1. Barra Superior Compacta de Navegación y Estado (<= 50px)
         main_layout.addWidget(self._create_header_bar())
 
         # 2. Área Central Dividida (Panel Lateral Izquierdo + Pestañas)
@@ -117,83 +117,95 @@ class IndustrialPendantWindow(QMainWindow):
 
         # Panel Izquierdo: Controles de Articulaciones y Cinemática Inversa
         left_panel = self._create_left_control_panel()
-        left_panel.setMaximumWidth(440)
-        left_panel.setMinimumWidth(380)
+        left_panel.setFixedWidth(340)
         splitter.addWidget(left_panel)
 
         # Panel Derecho: Pestañas Principales (3D GPU, Mandos, Matemáticas, Visión, AGV)
         self.tab_widget = self._create_central_tabs()
         splitter.addWidget(self.tab_widget)
 
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 3)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
         main_layout.addWidget(splitter)
 
     # =========================================================================
-    # BARRA SUPERIOR
+    # 1. HEADER Y BARRA DE ESTADO COMPACTA (GLOBAL <= 50px)
     # =========================================================================
     def _create_header_bar(self):
         bar = QFrame()
-        bar.setStyleSheet("background-color: #16161E; border: 1px solid #414868; border-radius: 8px; padding: 4px;")
+        bar.setFixedHeight(50)
+        bar.setStyleSheet("background-color: #141721; border: 1px solid #282C3D; border-radius: 8px;")
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(10, 4, 10, 4)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(10)
 
-        # Título y Versión
+        # Título y Subtítulo en una sola línea a la izquierda
         title_box = QVBoxLayout()
+        title_box.setSpacing(0)
         lbl_title = QLabel("ANTIGRAVITY TEACH PENDANT")
-        lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #7AA2F7;")
-        lbl_sub = QLabel("Sistema Dual de Control: Base Móvil AGV + Manipulador 5/6 DOF | GPU 60 FPS")
-        lbl_sub.setStyleSheet("font-size: 11px; color: #787C99;")
+        lbl_title.setObjectName("title_main")
+        lbl_sub = QLabel("Base Móvil AGV + Manipulador 6 DOF | 60 FPS")
+        lbl_sub.setObjectName("subtitle_main")
         title_box.addWidget(lbl_title)
         title_box.addWidget(lbl_sub)
         layout.addLayout(title_box)
 
         layout.addStretch()
 
-        # Badges de Estado
-        self.btn_hw_connect = QPushButton("Conectar Hardware Físico")
-        self.btn_hw_connect.setObjectName("btn_success")
-        self.btn_hw_connect.setFixedHeight(34)
+        # Botón Chip: Conectar Hardware Físico
+        self.btn_hw_connect = QPushButton("🔌 Conectar Hardware")
+        self.btn_hw_connect.setFixedHeight(30)
+        self.btn_hw_connect.setStyleSheet("background-color: #232738; color: #E0E6ED; border: 1px solid #282C3D; border-radius: 14px; padding: 4px 14px; font-weight: bold; font-size: 11px;")
         self.btn_hw_connect.clicked.connect(self.toggle_hardware_connection)
         layout.addWidget(self.btn_hw_connect)
 
-        self.badge_m1 = QLabel("Mando 1: Buscando...")
-        self.badge_m1.setStyleSheet("background-color: #24283B; border: 1px solid #414868; border-radius: 6px; padding: 6px 10px; color: #E0AF68; font-weight: bold;")
+        # Chips de Estado Compactos con Indicador LED
+        self.badge_m1 = QLabel("○ Mando 1 (AGV): Inactivo")
+        self.badge_m1.setStyleSheet("border-radius: 12px; padding: 4px 10px; background-color: #1A1D2B; border: 1px solid #FF5252; color: #FF5252; font-weight: bold; font-size: 11px;")
         layout.addWidget(self.badge_m1)
 
-        self.badge_m2 = QLabel("Mando 2: Buscando...")
-        self.badge_m2.setStyleSheet("background-color: #24283B; border: 1px solid #414868; border-radius: 6px; padding: 6px 10px; color: #E0AF68; font-weight: bold;")
+        self.badge_m2 = QLabel("○ Mando 2 (Brazo): Inactivo")
+        self.badge_m2.setStyleSheet("border-radius: 12px; padding: 4px 10px; background-color: #1A1D2B; border: 1px solid #FF5252; color: #FF5252; font-weight: bold; font-size: 11px;")
         layout.addWidget(self.badge_m2)
 
-        # Botón de Paro de Emergencia
+        # Botón E-STOP alineado a la derecha
         btn_e_stop = QPushButton("🛑 E-STOP")
         btn_e_stop.setObjectName("btn_danger")
-        btn_e_stop.setFixedHeight(34)
-        btn_e_stop.setStyleSheet("background-color: #F7768E; color: #16161E; font-weight: bold; font-size: 13px; padding: 6px 14px;")
+        btn_e_stop.setFixedHeight(30)
+        btn_e_stop.setStyleSheet("background-color: #FF5252; color: #FFFFFF; font-weight: 800; font-size: 12px; border-radius: 6px; padding: 4px 14px;")
         btn_e_stop.clicked.connect(self.emergency_stop)
         layout.addWidget(btn_e_stop)
 
         return bar
 
     # =========================================================================
-    # PANEL IZQUIERDO: CONTROLES DIRECTOS Y CINEMÁTICA
+    # 2. PANEL LATERAL IZQUIERDO: CINEMÁTICA Y ARTICULACIONES
     # =========================================================================
     def _create_left_control_panel(self):
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("background-color: #16161E; border: 1px solid #414868; border-radius: 8px;")
+        panel = QFrame()
+        panel.setObjectName("card_frame")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
 
-        container = QWidget()
-        container.setStyleSheet("background-color: #16161E;")
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(12)
+        # Pestañas compactas del panel lateral
+        side_tabs = QTabWidget()
+        side_tabs.setObjectName("sidebar_tabs")
 
-        # 1. Tarjeta Cinemática Inversa Cartesiana (X, Y, Z, Pitch, Yaw)
-        grp_ik = QGroupBox("CINEMÁTICA INVERSA (X, Y, Z)")
-        layout_ik = QVBoxLayout(grp_ik)
+        # -------------------------------------------------------------
+        # Sub-Tab 1: Cinemática Inversa Cartesiana (IK)
+        # -------------------------------------------------------------
+        tab_ik = QWidget()
+        l_ik = QVBoxLayout(tab_ik)
+        l_ik.setContentsMargins(6, 8, 6, 6)
+        l_ik.setSpacing(8)
+
+        lbl_ik_title = QLabel("OBJETIVO CARTESIANO (EFECTOR FINAL)")
+        lbl_ik_title.setStyleSheet("font-size: 11px; font-weight: bold; color: #00E5FF;")
+        l_ik.addWidget(lbl_ik_title)
 
         grid_coords = QGridLayout()
+        grid_coords.setSpacing(6)
         self.spin_x = self._create_coord_spinbox(-300.0, 300.0, self.target_x, "X:")
         self.spin_y = self._create_coord_spinbox(-300.0, 300.0, self.target_y, "Y:")
         self.spin_z = self._create_coord_spinbox(-50.0, 450.0, self.target_z, "Z:")
@@ -205,75 +217,125 @@ class IndustrialPendantWindow(QMainWindow):
         grid_coords.addWidget(QLabel("Z (mm):"), 1, 0); grid_coords.addWidget(self.spin_z, 1, 1)
         grid_coords.addWidget(QLabel("Pitch (°):"), 1, 2); grid_coords.addWidget(self.spin_pitch, 1, 3)
         grid_coords.addWidget(QLabel("Yaw (°):"), 2, 0); grid_coords.addWidget(self.spin_yaw, 2, 1)
-        layout_ik.addLayout(grid_coords)
+        l_ik.addLayout(grid_coords)
 
-        # Botones de movimiento cartesiano
+        # Botones de acción agrupados horizontalmente
         btn_box = QHBoxLayout()
-        btn_jump = QPushButton("Salto Directo")
+        btn_box.setSpacing(4)
+        btn_jump = QPushButton("🚀 Salto Directo")
         btn_jump.setObjectName("btn_primary")
         btn_jump.clicked.connect(self.execute_direct_ik)
         btn_box.addWidget(btn_jump)
 
-        btn_rrt = QPushButton("Planear (RRT)")
+        btn_rrt = QPushButton("📐 RRT Plan")
         btn_rrt.setObjectName("btn_accent")
         btn_rrt.clicked.connect(self.execute_rrt_plan)
         btn_box.addWidget(btn_rrt)
-        layout_ik.addLayout(btn_box)
 
-        btn_home = QPushButton("Volver a Home")
+        btn_home = QPushButton("🏠 Home")
         btn_home.clicked.connect(self.go_home)
-        layout_ik.addWidget(btn_home)
+        btn_box.addWidget(btn_home)
+        l_ik.addLayout(btn_box)
 
-        # Barra de Riesgo Postural
-        layout_ik.addWidget(QLabel("Análisis de Riesgo de Postura:"))
-        self.bar_risk = QProgressBar()
-        self.bar_risk.setRange(0, 100)
-        self.bar_risk.setValue(0)
-        layout_ik.addWidget(self.bar_risk)
+        # Hero Metric Display de Pose Actual
+        l_ik.addWidget(QLabel("POSE ACTUAL DEL EFECTOR FINAL:"))
+        self.lbl_math_ee = QLabel(f"X={self.target_x:.1f} | Y={self.target_y:.1f} | Z={self.target_z:.1f} mm\nPitch={self.target_pitch:.1f}° | Yaw={self.target_yaw:.1f}°")
+        self.lbl_math_ee.setObjectName("hero_metric")
+        self.lbl_math_ee.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        l_ik.addWidget(self.lbl_math_ee)
 
-        layout.addWidget(grp_ik)
+        l_ik.addStretch()
+        side_tabs.addTab(tab_ik, "🎯 Cinemática")
 
-        # 2. Tarjeta Control Directo por Articulaciones
-        grp_joints = QGroupBox("CONTROL POR ARTICULACIONES")
-        layout_joints = QVBoxLayout(grp_joints)
+        # -------------------------------------------------------------
+        # Sub-Tab 2: Control Directo por Articulaciones
+        # -------------------------------------------------------------
+        tab_joints = QWidget()
+        l_joints = QVBoxLayout(tab_joints)
+        l_joints.setContentsMargins(6, 8, 6, 6)
+        l_joints.setSpacing(6)
 
         self.joint_sliders = {}
         self.joint_labels = {}
         joint_names = [
-            ('B', 'Base (Cintura)', 90),
+            ('B', 'Base', 90),
             ('H', 'Hombro', 90),
             ('C', 'Codo', 0),
-            ('P', 'Muñeca (Pitch)', 90),
-            ('Y', 'Muñeca (Yaw)', 90),
+            ('P', 'Pitch', 90),
+            ('Y', 'Yaw', 90),
             ('G', 'Garra', 0)
         ]
 
         for k, name, default_val in joint_names:
             h_row = QHBoxLayout()
+            h_row.setSpacing(6)
             lbl = QLabel(f"{name}:")
-            lbl.setFixedWidth(110)
-            val_lbl = QLabel(f"{default_val}°")
-            val_lbl.setFixedWidth(40)
-            val_lbl.setStyleSheet("color: #7AA2F7; font-weight: bold;")
+            lbl.setFixedWidth(65)
+            lbl.setStyleSheet("font-weight: 600; color: #E0E6ED;")
 
             slider = QSlider(Qt.Orientation.Horizontal)
             slider.setRange(0, 180)
             slider.setValue(default_val)
+
+            val_lbl = QLabel(f"{default_val}°")
+            val_lbl.setFixedWidth(50)
+            val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            val_lbl.setObjectName("joint_val_badge")
+
             slider.valueChanged.connect(lambda val, key=k, lbl_ref=val_lbl: self.on_slider_changed(key, val, lbl_ref))
 
             h_row.addWidget(lbl)
             h_row.addWidget(slider)
             h_row.addWidget(val_lbl)
-            layout_joints.addLayout(h_row)
+            l_joints.addLayout(h_row)
 
             self.joint_sliders[k] = slider
             self.joint_labels[k] = val_lbl
 
-        layout.addWidget(grp_joints)
-        layout.addStretch()
+        # Acciones rápidas de articulación
+        h_j_actions = QHBoxLayout()
+        h_j_actions.setSpacing(4)
+        btn_j_home = QPushButton("🏠 Volver a Home")
+        btn_j_home.clicked.connect(self.go_home)
+        h_j_actions.addWidget(btn_j_home)
 
-        scroll.setWidget(container)
-        return scroll
+        btn_j_gripper = QPushButton("✊ Alternar Garra")
+        btn_j_gripper.setObjectName("btn_accent")
+        btn_j_gripper.clicked.connect(self.toggle_gripper)
+        h_j_actions.addWidget(btn_j_gripper)
+        l_joints.addLayout(h_j_actions)
+
+        l_joints.addStretch()
+        side_tabs.addTab(tab_joints, "🎛️ Articulaciones")
+
+        layout.addWidget(side_tabs)
+
+        # -------------------------------------------------------------
+        # Pie del Panel Lateral: Análisis de Riesgo Postural (Fijo)
+        # -------------------------------------------------------------
+        card_risk = QFrame()
+        card_risk.setStyleSheet("background-color: #141721; border: 1px solid #282C3D; border-radius: 6px; padding: 6px;")
+        l_risk = QVBoxLayout(card_risk)
+        l_risk.setContentsMargins(6, 4, 6, 4)
+        l_risk.setSpacing(4)
+
+        h_risk_lbl = QHBoxLayout()
+        h_risk_lbl.addWidget(QLabel("Riesgo Postural / Singularidad:"))
+        self.lbl_risk_val = QLabel("0%")
+        self.lbl_risk_val.setStyleSheet("font-weight: bold; color: #00E676; font-family: monospace;")
+        self.lbl_risk_val.setAlignment(Qt.AlignmentFlag.AlignRight)
+        h_risk_lbl.addWidget(self.lbl_risk_val)
+        l_risk.addLayout(h_risk_lbl)
+
+        self.bar_risk = QProgressBar()
+        self.bar_risk.setRange(0, 100)
+        self.bar_risk.setValue(0)
+        self.bar_risk.setFixedHeight(8)
+        self.bar_risk.setTextVisible(False)
+        l_risk.addWidget(self.bar_risk)
+
+        layout.addWidget(card_risk)
+        return panel
 
     def _create_coord_spinbox(self, v_min, v_max, default_val, prefix=""):
         spin = QDoubleSpinBox()
@@ -281,32 +343,17 @@ class IndustrialPendantWindow(QMainWindow):
         spin.setValue(default_val)
         spin.setSingleStep(2.0)
         spin.setDecimals(1)
+        spin.setAlignment(Qt.AlignmentFlag.AlignRight)
         return spin
 
     # =========================================================================
-    # PESTAÑAS PRINCIPALES
+    # 3. PESTAÑAS PRINCIPALES DEL ÁREA DE TRABAJO
     # =========================================================================
     def _create_central_tabs(self):
         tabs = QTabWidget()
 
-        # Tab 1: Gemelo Digital 3D en GPU
-        self.viewport_main = GLRobotViewport()
-        tab_3d = QWidget()
-        layout_3d = QVBoxLayout(tab_3d)
-        layout_3d.setContentsMargins(4, 4, 4, 4)
-
-        # Barra de Presets de Cámara
-        cam_bar = QHBoxLayout()
-        btn_iso = QPushButton("📐 Isométrica"); btn_iso.clicked.connect(lambda: self.viewport_main.set_camera_preset('isometric'))
-        btn_top = QPushButton("🔝 Planta (Superior)"); btn_top.clicked.connect(lambda: self.viewport_main.set_camera_preset('top'))
-        btn_front = QPushButton("👁️ Frontal"); btn_front.clicked.connect(lambda: self.viewport_main.set_camera_preset('front'))
-        btn_side = QPushButton("➡️ Lateral"); btn_side.clicked.connect(lambda: self.viewport_main.set_camera_preset('side'))
-        btn_reset = QPushButton("🔄 Reset Cámara"); btn_reset.clicked.connect(self.viewport_main.reset_camera)
-
-        cam_bar.addWidget(btn_iso); cam_bar.addWidget(btn_top); cam_bar.addWidget(btn_front); cam_bar.addWidget(btn_side); cam_bar.addWidget(btn_reset)
-        cam_bar.addStretch()
-        layout_3d.addLayout(cam_bar)
-        layout_3d.addWidget(self.viewport_main)
+        # Tab 1: Gemelo Digital 3D (GPU) con Floating Toolbar
+        tab_3d = self._create_3d_viewport_tab()
         tabs.addTab(tab_3d, "🌐 Gemelo Digital 3D (GPU)")
 
         # Tab 2: Centro de Control Dual por Mando Xbox
@@ -327,24 +374,74 @@ class IndustrialPendantWindow(QMainWindow):
 
         return tabs
 
+    def _create_3d_viewport_tab(self):
+        """Pestaña 3D con Viewport expandido al 100% y Floating Toolbar flotante."""
+        tab_3d = QWidget()
+        layout_3d = QGridLayout(tab_3d)
+        layout_3d.setContentsMargins(0, 0, 0, 0)
+
+        # Viewport 3D en GPU
+        self.viewport_main = GLRobotViewport()
+        layout_3d.addWidget(self.viewport_main, 0, 0)
+
+        # Floating Camera Toolbar semi-transparente centrada superior
+        float_bar = QFrame()
+        float_bar.setStyleSheet("""
+            QFrame {
+                background-color: rgba(20, 23, 33, 0.88);
+                border: 1px solid #282C3D;
+                border-radius: 8px;
+                padding: 2px 6px;
+            }
+            QPushButton {
+                background-color: transparent;
+                border: 1px solid transparent;
+                padding: 4px 10px;
+                font-size: 11px;
+                font-weight: 600;
+                border-radius: 4px;
+            }
+            QPushButton:hover {
+                background-color: #232738;
+                border-color: #00E5FF;
+                color: #00E5FF;
+            }
+        """)
+        l_float = QHBoxLayout(float_bar)
+        l_float.setContentsMargins(4, 2, 4, 2)
+        l_float.setSpacing(4)
+
+        btn_iso = QPushButton("📐 Isométrica"); btn_iso.clicked.connect(lambda: self.viewport_main.set_camera_preset('isometric'))
+        btn_top = QPushButton("🔝 Planta"); btn_top.clicked.connect(lambda: self.viewport_main.set_camera_preset('top'))
+        btn_front = QPushButton("👁️ Frontal"); btn_front.clicked.connect(lambda: self.viewport_main.set_camera_preset('front'))
+        btn_side = QPushButton("➡️ Lateral"); btn_side.clicked.connect(lambda: self.viewport_main.set_camera_preset('side'))
+        btn_reset = QPushButton("🔄 Reset"); btn_reset.clicked.connect(self.viewport_main.reset_camera)
+
+        l_float.addWidget(btn_iso); l_float.addWidget(btn_top); l_float.addWidget(btn_front); l_float.addWidget(btn_side); l_float.addWidget(btn_reset)
+        layout_3d.addWidget(float_bar, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+
+        return tab_3d
+
     # =========================================================================
-    # TAB: CONTROL DUAL POR MANDO
+    # TAB 2: CONTROL DUAL POR MANDO XBOX
     # =========================================================================
     def _create_dual_controller_tab(self):
         tab = QWidget()
         layout = QHBoxLayout(tab)
         layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(8)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        # Panel Izquierdo: Telemetría de Mandos
+        # Panel Izquierdo: Tarjetas Dashboard
         ctrl_container = QWidget()
         ctrl_layout = QVBoxLayout(ctrl_container)
-        ctrl_layout.setContentsMargins(6, 6, 6, 6)
-        ctrl_layout.setSpacing(10)
+        ctrl_layout.setContentsMargins(4, 4, 4, 4)
+        ctrl_layout.setSpacing(8)
 
-        # Botones de gestión
+        # Barra de acciones de gestión
         h_actions = QHBoxLayout()
+        h_actions.setSpacing(6)
         btn_swap = QPushButton("🔁 Intercambiar Mandos (Swap Roles)")
         btn_swap.setObjectName("btn_primary")
         btn_swap.clicked.connect(self.gamepad_worker.swap_slots)
@@ -355,80 +452,97 @@ class IndustrialPendantWindow(QMainWindow):
         h_actions.addWidget(btn_diag)
         ctrl_layout.addLayout(h_actions)
 
-        # Tarjeta Mando 1: Chasis AGV
+        # Tarjeta Mando 1: Chasis AGV (Maestro)
         grp_m1 = QGroupBox("🚜 MANDO 1: CHASIS AGV (MAESTRO)")
         l_m1 = QVBoxLayout(grp_m1)
+        l_m1.setSpacing(6)
 
         h_m1_top = QHBoxLayout()
-        self.lbl_m1_conn = QLabel("Slot 0: Buscando...")
-        self.lbl_m1_conn.setStyleSheet("color: #E0AF68; font-weight: bold;")
+        self.lbl_m1_conn = QLabel("○ Slot 0: Buscando...")
+        self.lbl_m1_conn.setStyleSheet("color: #FFB300; font-weight: bold; font-size: 11px;")
         h_m1_top.addWidget(self.lbl_m1_conn)
         btn_ping_m1 = QPushButton("🔔 Vibrar")
+        btn_ping_m1.setObjectName("btn_chip")
         btn_ping_m1.setFixedWidth(70)
         btn_ping_m1.clicked.connect(lambda: self.gamepad_worker.trigger_vibration(self.gamepad_worker.agv_slot, 0.85, 0.85, 400))
         h_m1_top.addWidget(btn_ping_m1)
         l_m1.addLayout(h_m1_top)
 
-        self.bar_r2 = QProgressBar(); self.bar_r2.setRange(0, 100); self.bar_r2.setValue(0)
+        # Gatillos R2 / L2 con barras delgadas
+        h_r2 = QHBoxLayout()
         self.lbl_r2 = QLabel("R2 (Avanzar): 0%")
-        l_m1.addWidget(self.lbl_r2); l_m1.addWidget(self.bar_r2)
+        self.lbl_r2.setStyleSheet("font-size: 11px;")
+        h_r2.addWidget(self.lbl_r2)
+        self.bar_r2 = QProgressBar(); self.bar_r2.setRange(0, 100); self.bar_r2.setValue(0); self.bar_r2.setFixedHeight(8); self.bar_r2.setTextVisible(False)
+        h_r2.addWidget(self.bar_r2)
+        l_m1.addLayout(h_r2)
 
-        self.bar_l2 = QProgressBar(); self.bar_l2.setRange(0, 100); self.bar_l2.setValue(0)
+        h_l2 = QHBoxLayout()
         self.lbl_l2 = QLabel("L2 (Reversa): 0%")
-        l_m1.addWidget(self.lbl_l2); l_m1.addWidget(self.bar_l2)
+        self.lbl_l2.setStyleSheet("font-size: 11px;")
+        h_l2.addWidget(self.lbl_l2)
+        self.bar_l2 = QProgressBar(); self.bar_l2.setRange(0, 100); self.bar_l2.setValue(0); self.bar_l2.setFixedHeight(8); self.bar_l2.setTextVisible(False)
+        h_l2.addWidget(self.bar_l2)
+        l_m1.addLayout(h_l2)
 
         self.lbl_steer = QLabel("Giro (Stick Izq X): 0.00")
+        self.lbl_steer.setStyleSheet("font-family: monospace; font-size: 11px; color: #00E5FF;")
         l_m1.addWidget(self.lbl_steer)
 
         self.lbl_m1_auth = QLabel("[ X ] PERMISO BRAZO: HABILITADO")
-        self.lbl_m1_auth.setStyleSheet("background-color: #16161E; border: 1px solid #414868; padding: 6px; border-radius: 6px; color: #9ECE6A; font-weight: bold;")
+        self.lbl_m1_auth.setStyleSheet("background-color: #141721; border: 1px solid #00E676; padding: 5px; border-radius: 6px; color: #00E676; font-weight: bold; font-size: 11px;")
         l_m1.addWidget(self.lbl_m1_auth)
 
         self.lbl_m1_pick = QLabel("[ A ] Pick con Visión: En Espera")
-        self.lbl_m1_pick.setStyleSheet("color: #787C99;")
+        self.lbl_m1_pick.setStyleSheet("color: #7A889B; font-size: 11px;")
         l_m1.addWidget(self.lbl_m1_pick)
 
         ctrl_layout.addWidget(grp_m1)
 
-        # Tarjeta Mando 2: Brazo Robótico
+        # Tarjeta Mando 2: Brazo Robótico (Subordinado)
         grp_m2 = QGroupBox("🦾 MANDO 2: BRAZO ROBÓTICO (SUBORDINADO)")
         l_m2 = QVBoxLayout(grp_m2)
+        l_m2.setSpacing(6)
 
         h_m2_top = QHBoxLayout()
-        self.lbl_m2_conn = QLabel("Slot 1: Buscando...")
-        self.lbl_m2_conn.setStyleSheet("color: #E0AF68; font-weight: bold;")
+        self.lbl_m2_conn = QLabel("○ Slot 1: Buscando...")
+        self.lbl_m2_conn.setStyleSheet("color: #FFB300; font-weight: bold; font-size: 11px;")
         h_m2_top.addWidget(self.lbl_m2_conn)
         btn_ping_m2 = QPushButton("🔔 Vibrar")
+        btn_ping_m2.setObjectName("btn_chip")
         btn_ping_m2.setFixedWidth(70)
         btn_ping_m2.clicked.connect(lambda: self.gamepad_worker.trigger_vibration(self.gamepad_worker.arm_slot, 0.85, 0.85, 400))
         h_m2_top.addWidget(btn_ping_m2)
         l_m2.addLayout(h_m2_top)
 
         self.lbl_m2_gate = QLabel("ESTADO: HABILITADO PARA OPERAR")
-        self.lbl_m2_gate.setStyleSheet("color: #9ECE6A; font-weight: bold;")
+        self.lbl_m2_gate.setStyleSheet("color: #00E676; font-weight: bold; font-size: 11px;")
         l_m2.addWidget(self.lbl_m2_gate)
 
-        self.lbl_m2_sticks = QLabel("Stick Izq (X, Y): 0.00, 0.00 | Stick Der (Z): 0.00")
+        self.lbl_m2_sticks = QLabel("Stick Izq (X,Y): 0.00, 0.00 | Der (Z): 0.00")
+        self.lbl_m2_sticks.setStyleSheet("font-family: monospace; font-size: 11px; color: #00E5FF;")
         l_m2.addWidget(self.lbl_m2_sticks)
 
         self.lbl_m2_dpad = QLabel("[ D-Pad ] Pitch: 0.0° | Yaw: 90.0°")
-        self.lbl_m2_dpad.setStyleSheet("color: #FF9E64; font-weight: bold;")
+        self.lbl_m2_dpad.setStyleSheet("color: #FFB300; font-weight: bold; font-size: 11px;")
         l_m2.addWidget(self.lbl_m2_dpad)
 
+        h_m2_btns = QHBoxLayout()
         self.lbl_m2_gripper = QLabel("[ A ] Garra: Abierta")
-        self.lbl_m2_gripper.setStyleSheet("color: #9ECE6A;")
-        l_m2.addWidget(self.lbl_m2_gripper)
+        self.lbl_m2_gripper.setStyleSheet("color: #00E676; font-size: 11px;")
+        h_m2_btns.addWidget(self.lbl_m2_gripper)
 
         self.lbl_m2_home = QLabel("[ X ] Volver a Home")
-        self.lbl_m2_home.setStyleSheet("color: #F7768E;")
-        l_m2.addWidget(self.lbl_m2_home)
+        self.lbl_m2_home.setStyleSheet("color: #FF5252; font-size: 11px;")
+        h_m2_btns.addWidget(self.lbl_m2_home)
+        l_m2.addLayout(h_m2_btns)
 
         ctrl_layout.addWidget(grp_m2)
         ctrl_layout.addStretch()
 
         splitter.addWidget(ctrl_container)
 
-        # Panel Derecho: Viewport 3D en vivo dedicado para el control con mando
+        # Viewport 3D en vivo del control dual
         self.viewport_dual = GLRobotViewport()
         splitter.addWidget(self.viewport_dual)
 
@@ -438,19 +552,28 @@ class IndustrialPendantWindow(QMainWindow):
         return tab
 
     # =========================================================================
-    # TAB: MOTOR MATEMÁTICO (DH / IK)
+    # TAB 3: MOTOR MATEMÁTICO (DH / IK)
     # =========================================================================
     def _create_math_tab(self):
         tab = QWidget()
         layout = QVBoxLayout(tab)
         layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(10)
 
-        lbl = QLabel("PARÁMETROS DENAVIT-HARTENBERG (DH) Y CINEMÁTICA DIRECTA")
-        lbl.setObjectName("title_label")
-        layout.addWidget(lbl)
+        # Hero Metric Banner de Pose Cartesiana
+        self.hero_math_banner = QLabel("POSE DEL EFECTOR FINAL: X=226.5 mm | Y=0.0 mm | Z=239.1 mm | Pitch=0.0° | Yaw=90.0°")
+        self.hero_math_banner.setObjectName("hero_metric")
+        self.hero_math_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.hero_math_banner)
+
+        # Título de tabla
+        lbl_tbl = QLabel("PARÁMETROS DENAVIT-HARTENBERG (DH) - ESTÁNDAR INDUSTRIAL")
+        lbl_tbl.setStyleSheet("font-size: 12px; font-weight: bold; color: #00E5FF;")
+        layout.addWidget(lbl_tbl)
 
         # Tabla de Parámetros DH
         table = QTableWidget(5, 5)
+        table.setAlternatingRowColors(True)
         table.setHorizontalHeaderLabels(["Articulación i", "θi (Grados)", "di (mm)", "ai (mm)", "αi (Grados)"])
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
 
@@ -467,101 +590,116 @@ class IndustrialPendantWindow(QMainWindow):
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 table.setItem(row, col, item)
         layout.addWidget(table)
-
-        # Posición actual del End-Effector
-        grp_ee = QGroupBox("POSE DEL EFECTOR FINAL EN ESPACIO GLOBAL (X, Y, Z, PITCH, YAW)")
-        l_ee = QVBoxLayout(grp_ee)
-        self.lbl_math_ee = QLabel("X=226.5 mm | Y=0.0 mm | Z=239.1 mm | Pitch=0.0° | Yaw=90.0°")
-        self.lbl_math_ee.setStyleSheet("font-size: 14px; font-weight: bold; color: #7DCFFF;")
-        l_ee.addWidget(self.lbl_math_ee)
-        layout.addWidget(grp_ee)
-
         layout.addStretch()
         return tab
 
     # =========================================================================
-    # TAB: VISIÓN ARTIFICIAL (OPENCV)
+    # TAB 4: VISIÓN ARTIFICIAL (OPENCV)
     # =========================================================================
     def _create_vision_tab(self):
         tab = QWidget()
         layout = QHBoxLayout(tab)
         layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(10)
 
-        # Visor de Cámara
-        self.lbl_cam_view = QLabel("Cámara Desconectada (Presiona 'Iniciar Cámara')")
+        # Visor de Cámara con relación de aspecto 16:9
+        self.lbl_cam_view = QLabel("CÁMARA DESCONECTADA\n(Presiona '▶ Iniciar Cámara' para transmitir)")
         self.lbl_cam_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_cam_view.setStyleSheet("background-color: #16161E; border: 2px dashed #414868; border-radius: 8px; font-size: 14px; color: #787C99;")
-        self.lbl_cam_view.setMinimumSize(640, 480)
+        self.lbl_cam_view.setStyleSheet("background-color: #141721; border: 1px dashed #282C3D; border-radius: 8px; font-size: 13px; color: #7A889B;")
+        self.lbl_cam_view.setMinimumSize(640, 360)
         layout.addWidget(self.lbl_cam_view, stretch=3)
 
         # Panel de Controles de Visión
-        v_panel = QWidget()
+        v_panel = QFrame()
+        v_panel.setObjectName("card_frame")
         v_layout = QVBoxLayout(v_panel)
+        v_layout.setContentsMargins(10, 10, 10, 10)
+        v_layout.setSpacing(8)
 
-        grp_cam = QGroupBox("CONTROL DE CÁMARA USB")
-        l_cam = QVBoxLayout(grp_cam)
+        lbl_v_title = QLabel("CONTROL DE CÁMARA USB")
+        lbl_v_title.setStyleSheet("font-size: 12px; font-weight: bold; color: #00E5FF;")
+        v_layout.addWidget(lbl_v_title)
 
         self.btn_toggle_cam = QPushButton("▶️ Iniciar Cámara")
         self.btn_toggle_cam.setObjectName("btn_success")
         self.btn_toggle_cam.clicked.connect(self.toggle_camera)
-        l_cam.addWidget(self.btn_toggle_cam)
+        v_layout.addWidget(self.btn_toggle_cam)
 
-        btn_calib = QPushButton("🎯 Calibrar Espacio de Trabajo (4 Pts)")
+        btn_calib = QPushButton("🎯 Calibrar Espacio (4 Pts)")
         btn_calib.clicked.connect(self.start_vision_calibration)
-        l_cam.addWidget(btn_calib)
+        v_layout.addWidget(btn_calib)
 
-        btn_pick = QPushButton("🤖 Ejecutar Pick & Place Autónomo")
+        btn_pick = QPushButton("🤖 Pick & Place Autónomo")
         btn_pick.setObjectName("btn_primary")
         btn_pick.clicked.connect(self.execute_autonomous_pick)
-        l_cam.addWidget(btn_pick)
+        v_layout.addWidget(btn_pick)
 
-        v_layout.addWidget(grp_cam)
+        # Card de estado de detección
+        card_detect = QFrame()
+        card_detect.setStyleSheet("background-color: #141721; border: 1px solid #282C3D; border-radius: 6px; padding: 6px;")
+        l_det = QVBoxLayout(card_detect)
+        l_det.addWidget(QLabel("Detección de Objetivos:"))
+        self.lbl_detect_status = QLabel("Buscando cubos y marcas ArUco...")
+        self.lbl_detect_status.setStyleSheet("color: #7A889B; font-size: 11px;")
+        l_det.addWidget(self.lbl_detect_status)
+        v_layout.addWidget(card_detect)
+
         v_layout.addStretch()
-
         layout.addWidget(v_panel, stretch=1)
         return tab
 
     # =========================================================================
-    # TAB: AGV & ODOMETRÍA
+    # TAB 5: AGV & ODOMETRÍA
     # =========================================================================
     def _create_agv_tab(self):
         tab = QWidget()
         layout = QHBoxLayout(tab)
         layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(10)
 
         # Visualizador 2D de Odometría Interactivo
         self.arena_2d = AGVArena2DWidget()
         layout.addWidget(self.arena_2d, stretch=2)
 
         # Telemetría de Ruedas y Velocidades
-        panel = QWidget()
+        panel = QFrame()
+        panel.setObjectName("card_frame")
         p_layout = QVBoxLayout(panel)
+        p_layout.setContentsMargins(10, 10, 10, 10)
+        p_layout.setSpacing(10)
 
         grp_odom = QGroupBox("TELEMETRÍA Y CINEMÁTICA AGV")
         l_odom = QVBoxLayout(grp_odom)
+        l_odom.setSpacing(6)
 
         self.lbl_agv_pos = QLabel("Posición: X=0.0 mm | Y=0.0 mm | θ=0.0°")
-        self.lbl_agv_pos.setStyleSheet("font-size: 13px; font-weight: bold; color: #7AA2F7;")
+        self.lbl_agv_pos.setStyleSheet("font-size: 12px; font-weight: bold; color: #00E5FF; font-family: monospace;")
         l_odom.addWidget(self.lbl_agv_pos)
 
         self.lbl_agv_vels = QLabel("Ruedas: ωL=0.0 rad/s | ωR=0.0 rad/s")
+        self.lbl_agv_vels.setStyleSheet("font-family: monospace; font-size: 11px; color: #E0E6ED;")
         l_odom.addWidget(self.lbl_agv_vels)
 
-        btn_reset_odom = QPushButton("Resetear Odometría a Origen (0,0)")
+        btn_reset_odom = QPushButton("🔄 Resetear Odometría a Origen (0,0)")
         btn_reset_odom.clicked.connect(self.reset_agv_odometry)
         l_odom.addWidget(btn_reset_odom)
 
         p_layout.addWidget(grp_odom)
 
-        # Controles Manuales de Movimiento
-        grp_drive = QGroupBox("CONTROL MANUAL POR BOTONES")
+        # Cruceta Industrial D-Pad (Grid 3x3 simétrico)
+        grp_drive = QGroupBox("CONTROL MANUAL DIRECCIONAL")
         grid = QGridLayout(grp_drive)
+        grid.setSpacing(6)
 
         btn_fwd = QPushButton("▲ AVANZAR"); btn_fwd.clicked.connect(lambda: self.drive_agv(150.0, 0.0))
         btn_bwd = QPushButton("▼ REVERSA"); btn_bwd.clicked.connect(lambda: self.drive_agv(-150.0, 0.0))
         btn_left = QPushButton("◄ GIRO IZQ"); btn_left.clicked.connect(lambda: self.drive_agv(0.0, 1.5))
         btn_right = QPushButton("GIRO DER ►"); btn_right.clicked.connect(lambda: self.drive_agv(0.0, -1.5))
         btn_stop = QPushButton("■ PARAR"); btn_stop.setObjectName("btn_danger"); btn_stop.clicked.connect(lambda: self.drive_agv(0.0, 0.0))
+
+        # Altura consistente para la cruceta
+        for b in [btn_fwd, btn_bwd, btn_left, btn_right, btn_stop]:
+            b.setMinimumHeight(32)
 
         grid.addWidget(btn_fwd, 0, 1)
         grid.addWidget(btn_left, 1, 0)
@@ -609,7 +747,11 @@ class IndustrialPendantWindow(QMainWindow):
         self.spin_pitch.blockSignals(True); self.spin_pitch.setValue(pitch); self.spin_pitch.blockSignals(False)
         self.spin_yaw.blockSignals(True); self.spin_yaw.setValue(s5); self.spin_yaw.blockSignals(False)
 
-        self.lbl_math_ee.setText(f"X={x:.1f} mm | Y={y:.1f} mm | Z={z:.1f} mm | Pitch={pitch:.1f}° | Yaw={s5:.1f}°")
+        ee_text = f"X={x:.1f} | Y={y:.1f} | Z={z:.1f} mm\nPitch={pitch:.1f}° | Yaw={s5:.1f}°"
+        if hasattr(self, 'lbl_math_ee'):
+            self.lbl_math_ee.setText(ee_text)
+        if hasattr(self, 'hero_math_banner'):
+            self.hero_math_banner.setText(f"POSE DEL EFECTOR FINAL: X={x:.1f} mm | Y={y:.1f} mm | Z={z:.1f} mm | Pitch={pitch:.1f}° | Yaw={s5:.1f}°")
 
         # Evaluar riesgo postural
         self.evaluate_posture_risk(s1, s2, s3, s4, s5)
@@ -625,12 +767,21 @@ class IndustrialPendantWindow(QMainWindow):
 
         risk_val = int(min(1.0, risk) * 100)
         self.bar_risk.setValue(risk_val)
+        if hasattr(self, 'lbl_risk_val'):
+            self.lbl_risk_val.setText(f"{risk_val}%")
+
         if risk_val > 70:
-            self.bar_risk.setStyleSheet("QProgressBar::chunk { background-color: #F7768E; }")
+            self.bar_risk.setStyleSheet("QProgressBar::chunk { background-color: #FF5252; border-radius: 4px; }")
+            if hasattr(self, 'lbl_risk_val'):
+                self.lbl_risk_val.setStyleSheet("font-weight: bold; color: #FF5252; font-family: monospace;")
         elif risk_val > 35:
-            self.bar_risk.setStyleSheet("QProgressBar::chunk { background-color: #E0AF68; }")
+            self.bar_risk.setStyleSheet("QProgressBar::chunk { background-color: #FFB300; border-radius: 4px; }")
+            if hasattr(self, 'lbl_risk_val'):
+                self.lbl_risk_val.setStyleSheet("font-weight: bold; color: #FFB300; font-family: monospace;")
         else:
-            self.bar_risk.setStyleSheet("QProgressBar::chunk { background-color: #9ECE6A; }")
+            self.bar_risk.setStyleSheet("QProgressBar::chunk { background-color: #00E676; border-radius: 4px; }")
+            if hasattr(self, 'lbl_risk_val'):
+                self.lbl_risk_val.setStyleSheet("font-weight: bold; color: #00E676; font-family: monospace;")
 
     def execute_direct_ik(self):
         """Calcula cinemática inversa iterativa para la pose deseada."""
@@ -739,26 +890,26 @@ class IndustrialPendantWindow(QMainWindow):
 
         # Header Badges e Indicadores de Tarjetas
         if m1_conn and slot1 >= 0:
-            self.badge_m1.setText(f"Mando 1 (AGV): Slot {slot1} Activo")
-            self.badge_m1.setStyleSheet("background-color: #24283B; border: 1px solid #9ECE6A; border-radius: 6px; padding: 6px 10px; color: #9ECE6A; font-weight: bold;")
+            self.badge_m1.setText(f"● Mando 1: Slot {slot1}")
+            self.badge_m1.setStyleSheet("background-color: #1A1D2B; border: 1px solid #00E676; border-radius: 12px; padding: 4px 10px; color: #00E676; font-weight: bold; font-size: 11px;")
             self.lbl_m1_conn.setText(f"Slot {slot1}: Asignado a AGV")
-            self.lbl_m1_conn.setStyleSheet("color: #9ECE6A; font-weight: bold;")
+            self.lbl_m1_conn.setStyleSheet("color: #00E676; font-weight: bold;")
         else:
-            self.badge_m1.setText("Mando 1 (AGV): Sin asignar")
-            self.badge_m1.setStyleSheet("background-color: #24283B; border: 1px solid #F7768E; border-radius: 6px; padding: 6px 10px; color: #F7768E; font-weight: bold;")
+            self.badge_m1.setText("○ Mando 1: Inactivo")
+            self.badge_m1.setStyleSheet("background-color: #1A1D2B; border: 1px solid #FF5252; border-radius: 12px; padding: 4px 10px; color: #FF5252; font-weight: bold; font-size: 11px;")
             self.lbl_m1_conn.setText("Sin mando asignado / Inactivo")
-            self.lbl_m1_conn.setStyleSheet("color: #F7768E; font-weight: bold;")
+            self.lbl_m1_conn.setStyleSheet("color: #FF5252; font-weight: bold;")
 
         if m2_conn and slot2 >= 0:
-            self.badge_m2.setText(f"Mando 2 (Brazo): Slot {slot2} Activo")
-            self.badge_m2.setStyleSheet("background-color: #24283B; border: 1px solid #9ECE6A; border-radius: 6px; padding: 6px 10px; color: #9ECE6A; font-weight: bold;")
+            self.badge_m2.setText(f"● Mando 2: Slot {slot2}")
+            self.badge_m2.setStyleSheet("background-color: #1A1D2B; border: 1px solid #00E676; border-radius: 12px; padding: 4px 10px; color: #00E676; font-weight: bold; font-size: 11px;")
             self.lbl_m2_conn.setText(f"Slot {slot2}: Asignado a Brazo")
-            self.lbl_m2_conn.setStyleSheet("color: #9ECE6A; font-weight: bold;")
+            self.lbl_m2_conn.setStyleSheet("color: #00E676; font-weight: bold;")
         else:
-            self.badge_m2.setText("Mando 2 (Brazo): Sin asignar")
-            self.badge_m2.setStyleSheet("background-color: #24283B; border: 1px solid #F7768E; border-radius: 6px; padding: 6px 10px; color: #F7768E; font-weight: bold;")
+            self.badge_m2.setText("○ Mando 2: Inactivo")
+            self.badge_m2.setStyleSheet("background-color: #1A1D2B; border: 1px solid #FF5252; border-radius: 12px; padding: 4px 10px; color: #FF5252; font-weight: bold; font-size: 11px;")
             self.lbl_m2_conn.setText("Sin mando asignado / Inactivo")
-            self.lbl_m2_conn.setStyleSheet("color: #F7768E; font-weight: bold;")
+            self.lbl_m2_conn.setStyleSheet("color: #FF5252; font-weight: bold;")
 
         # Actualizar barras Mando 1
         rt, lt, steer = t.get("rt", 0.0), t.get("lt", 0.0), t.get("steer", 0.0)
@@ -860,14 +1011,14 @@ class IndustrialPendantWindow(QMainWindow):
         self.arm_authorized = authorized
         if authorized:
             self.lbl_m1_auth.setText("[ X ] PERMISO BRAZO: HABILITADO")
-            self.lbl_m1_auth.setStyleSheet("background-color: #16161E; border: 1px solid #9ECE6A; padding: 6px; border-radius: 6px; color: #9ECE6A; font-weight: bold;")
+            self.lbl_m1_auth.setStyleSheet("background-color: #1A1D2B; border: 1px solid #00E676; padding: 6px; border-radius: 6px; color: #00E676; font-weight: bold;")
             self.lbl_m2_gate.setText("ESTADO: HABILITADO PARA OPERAR")
-            self.lbl_m2_gate.setStyleSheet("color: #9ECE6A; font-weight: bold;")
+            self.lbl_m2_gate.setStyleSheet("color: #00E676; font-weight: bold;")
         else:
             self.lbl_m1_auth.setText("[ X ] PERMISO BRAZO: BLOQUEADO")
-            self.lbl_m1_auth.setStyleSheet("background-color: #16161E; border: 1px solid #F7768E; padding: 6px; border-radius: 6px; color: #F7768E; font-weight: bold;")
+            self.lbl_m1_auth.setStyleSheet("background-color: #1A1D2B; border: 1px solid #FF5252; padding: 6px; border-radius: 6px; color: #FF5252; font-weight: bold;")
             self.lbl_m2_gate.setText("ESTADO: BLOQUEADO POR MANDO 1")
-            self.lbl_m2_gate.setStyleSheet("color: #F7768E; font-weight: bold;")
+            self.lbl_m2_gate.setStyleSheet("color: #FF5252; font-weight: bold;")
 
     @pyqtSlot()
     def on_vision_pick_requested(self):
@@ -916,9 +1067,8 @@ class IndustrialPendantWindow(QMainWindow):
                 self.serial_manager = SerialManager(SERIAL_PORT, BAUD_RATE)
                 if self.serial_manager.arduino:
                     self.is_hardware_connected = True
-                    self.btn_hw_connect.setText("Desconectar Hardware")
-                    self.btn_hw_connect.setObjectName("btn_danger")
-                    self.btn_hw_connect.setStyleSheet("background-color: #F7768E; color: #16161E; font-weight: bold;")
+                    self.btn_hw_connect.setText("🔌 Desconectar HW")
+                    self.btn_hw_connect.setStyleSheet("background-color: #00E676; color: #0F111A; border: 1px solid #00E676; border-radius: 14px; padding: 4px 14px; font-weight: bold; font-size: 11px;")
                     for k, val in self.servos.items():
                         self.send_servo_command(k, val)
                 else:
@@ -929,9 +1079,8 @@ class IndustrialPendantWindow(QMainWindow):
             if self.serial_manager:
                 self.serial_manager.close()
             self.is_hardware_connected = False
-            self.btn_hw_connect.setText("Conectar Hardware Físico")
-            self.btn_hw_connect.setObjectName("btn_success")
-            self.btn_hw_connect.setStyleSheet("background-color: #9ECE6A; color: #16161E; font-weight: bold;")
+            self.btn_hw_connect.setText("🔌 Conectar Hardware")
+            self.btn_hw_connect.setStyleSheet("background-color: #232738; color: #E0E6ED; border: 1px solid #282C3D; border-radius: 14px; padding: 4px 14px; font-weight: bold; font-size: 11px;")
 
     def send_servo_command(self, motor_id, angle):
         """Envía el comando por el puerto serie si está conectado."""
@@ -1043,7 +1192,6 @@ class IndustrialPendantWindow(QMainWindow):
             elif len(active) >= 2:
                 msg += f"\n💡 Modo Dual Activo: 2 mandos operando simultáneamente sin interferencia."
 
-            QMessageBox.information(self, "Diagnóstico de Mandos", msg)
             QMessageBox.information(self, "Diagnóstico de Mandos", msg)
         else:
             msg = (

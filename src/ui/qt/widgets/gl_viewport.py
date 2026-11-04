@@ -401,47 +401,73 @@ class GLRobotViewport(QOpenGLWidget):
 
         # 2. Articulaciones (Cilindros de articulación púrpuras) y Eslabones
         pts = self.arm_points
+        num_pts = len(pts)
 
-        # Eslabón Base a Hombro
-        self._draw_link_cylinder(pts[0], pts[1], radius=15.0, color=(0.75, 0.78, 0.96))
-        # Eslabón Hombro a Codo
-        self._draw_link_cylinder(pts[1], pts[2], radius=14.0, color=(0.75, 0.78, 0.96))
-        # Eslabón Codo a Muñeca
-        self._draw_link_cylinder(pts[2], pts[3], radius=12.0, color=(0.75, 0.78, 0.96))
-        # Eslabón Muñeca a End-Effector
-        self._draw_link_cylinder(pts[3], pts[4], radius=10.0, color=(0.75, 0.78, 0.96))
+        # Eslabón Base a Hombro (L1)
+        if num_pts > 1:
+            self._draw_link_cylinder(pts[0], pts[1], radius=15.0, color=(0.75, 0.78, 0.96))
+        # Eslabón Hombro a Codo (L2)
+        if num_pts > 2:
+            self._draw_link_cylinder(pts[1], pts[2], radius=14.0, color=(0.75, 0.78, 0.96))
+        # Eslabón Codo a Muñeca Pitch (L3)
+        if num_pts > 3:
+            self._draw_link_cylinder(pts[2], pts[3], radius=12.0, color=(0.75, 0.78, 0.96))
+        # Eslabón Muñeca Pitch a Muñeca Yaw / Cuello (L4)
+        if num_pts > 4:
+            self._draw_link_cylinder(pts[3], pts[4], radius=10.0, color=(0.75, 0.78, 0.96))
+        # Eslabón Muñeca Yaw a Base de Garra / Cabeza (L5)
+        if num_pts > 5:
+            self._draw_link_cylinder(pts[4], pts[5], radius=8.5, color=(0.75, 0.78, 0.96))
 
-        # Esferas/Cilindros de Articulación (#BB9AF7)
-        for i, p in enumerate(pts[:5]):
+        # Esferas de Articulación (#BB9AF7)
+        for i, p in enumerate(pts[:6]):
             gl.glPushMatrix()
             gl.glTranslatef(p[0], p[1], p[2])
             gl.glColor3f(0.733, 0.604, 0.969) # #BB9AF7
-            gluSphere(self.quadric, 18.0 if i < 3 else 14.0, 20, 20)
+            r_sphere = 18.0 if i < 3 else (14.0 if i < 5 else 10.0)
+            gluSphere(self.quadric, r_sphere, 20, 20)
             gl.glPopMatrix()
 
-        # 3. Garra Mecánica (2 dedos que abren/cierran)
-        p_ee = pts[4]
-        gl.glPushMatrix()
-        gl.glTranslatef(p_ee[0], p_ee[1], p_ee[2])
-        # Base de garra
-        gl.glColor3f(0.255, 0.282, 0.408)
-        self._draw_box(16.0, 36.0, 16.0)
-        
-        # Dedos de la garra
-        gl.glColor3f(0.478, 0.635, 0.969)
-        gap = 8.0 + (self.gripper_opening * 24.0) # gap entre dedos
-        # Dedo Izquierdo
-        gl.glPushMatrix()
-        gl.glTranslatef(18.0, gap / 2.0 + 3.0, 0.0)
-        self._draw_box(30.0, 6.0, 12.0)
-        gl.glPopMatrix()
-        # Dedo Derecho
-        gl.glPushMatrix()
-        gl.glTranslatef(18.0, -gap / 2.0 - 3.0, 0.0)
-        self._draw_box(30.0, 6.0, 12.0)
-        gl.glPopMatrix()
+        # 3. Garra Mecánica (Cabeza y 2 dedos orientados dinámicamente con T05)
+        if self.arm_matrices and 'T05' in self.arm_matrices:
+            T05 = self.arm_matrices['T05']
+            gl.glPushMatrix()
+            gl.glMultMatrixf(np.ascontiguousarray(T05.T, dtype=np.float32))
 
-        gl.glPopMatrix()
+            # Base de garra (Palma orientada en espacio local de T05)
+            gl.glColor3f(0.18, 0.20, 0.28)
+            gl.glPushMatrix()
+            gl.glTranslatef(-6.0, 0.0, 0.0)
+            self._draw_box(16.0, 36.0, 16.0)
+            gl.glPopMatrix()
+
+            # Dedos de la garra (Cian Neón Industrial #00E5FF)
+            gl.glColor3f(0.0, 0.90, 1.0)
+            gap = 6.0 + (self.gripper_opening * 26.0) # gap entre dedos
+            # Dedo Izquierdo (+Y)
+            gl.glPushMatrix()
+            gl.glTranslatef(12.0, gap / 2.0 + 3.0, 0.0)
+            self._draw_box(26.0, 6.0, 12.0)
+            gl.glPopMatrix()
+            # Dedo Derecho (-Y)
+            gl.glPushMatrix()
+            gl.glTranslatef(12.0, -gap / 2.0 - 3.0, 0.0)
+            self._draw_box(26.0, 6.0, 12.0)
+            gl.glPopMatrix()
+
+            gl.glPopMatrix()
+        elif num_pts >= 5:
+            # Fallback si no hay matrices DH cargadas
+            p_ee = pts[-1]
+            gl.glPushMatrix()
+            gl.glTranslatef(p_ee[0], p_ee[1], p_ee[2])
+            gl.glColor3f(0.18, 0.20, 0.28)
+            self._draw_box(16.0, 36.0, 16.0)
+            gl.glColor3f(0.0, 0.90, 1.0)
+            gap = 6.0 + (self.gripper_opening * 26.0)
+            gl.glPushMatrix(); gl.glTranslatef(12.0, gap / 2.0 + 3.0, 0.0); self._draw_box(26.0, 6.0, 12.0); gl.glPopMatrix()
+            gl.glPushMatrix(); gl.glTranslatef(12.0, -gap / 2.0 - 3.0, 0.0); self._draw_box(26.0, 6.0, 12.0); gl.glPopMatrix()
+            gl.glPopMatrix()
 
         gl.glPopMatrix() # Fin Arm
 

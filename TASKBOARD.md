@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Integracion de mapa 2D de arena y telemetria 4 ruedas AGV | `src/ui/qt/main_window.py` | 2026-11-03 |
 | Gabriel | Verificacion de respaldo y bloqueo | `config.py` | 2026-11-03 |
 | Gabriel | Suite Industrial PyQt6 con Viewport GPU 60 FPS y control multihilo dual | `main_qt.py`, `src/ui/qt/*` | 2026-11-03 |
 | Gabriel | Integración Cinemática DH, FK e IK real de 5 servos | `src/core/kinematics.py`, `src/core/collision.py` | 2026-10-27 |

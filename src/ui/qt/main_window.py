@@ -23,6 +23,7 @@ from PyQt6.QtGui import QColor, QFont, QPixmap, QImage, QPainter, QPen
 # Importar estilos y componentes Qt
 from src.ui.qt.styles.tokyo_night import TOKYO_NIGHT_QSS, PALETTE
 from src.ui.qt.widgets.gl_viewport import GLRobotViewport
+from src.ui.qt.widgets.arena_2d_widget import AGVArena2DWidget
 from src.ui.qt.workers.gamepad_worker import GamepadWorker
 
 # Importar motores del proyecto existente (100% reutilizados)
@@ -518,10 +519,9 @@ class IndustrialPendantWindow(QMainWindow):
         layout = QHBoxLayout(tab)
         layout.setContentsMargins(10, 10, 10, 10)
 
-        # Visualizador 2D de Odometría
-        agv_map = QFrame()
-        agv_map.setStyleSheet("background-color: #16161E; border: 1px solid #414868; border-radius: 8px;")
-        layout.addWidget(agv_map, stretch=2)
+        # Visualizador 2D de Odometría Interactivo
+        self.arena_2d = AGVArena2DWidget()
+        layout.addWidget(self.arena_2d, stretch=2)
 
         # Telemetría de Ruedas y Velocidades
         panel = QWidget()
@@ -814,9 +814,11 @@ class IndustrialPendantWindow(QMainWindow):
         phi_l, phi_r = self.rover.inverse_kinematics(v, w)
         pose = self.rover.update_odometry(phi_l, phi_r, dt=dt)
 
-        # Enviar pose a los viewports 3D
+        # Enviar pose a los viewports 3D y mapa 2D
         self.viewport_main.set_agv_pose(pose.x, pose.y, pose.theta)
         self.viewport_dual.set_agv_pose(pose.x, pose.y, pose.theta)
+        if hasattr(self, 'arena_2d'):
+            self.arena_2d.set_pose(pose.x, pose.y, pose.theta, phi_l, phi_r)
 
         # Actualizar etiquetas
         self.lbl_agv_pos.setText(f"Posición: X={pose.x:.1f} mm | Y={pose.y:.1f} mm | θ={pose.theta_deg:.1f}°")
@@ -829,6 +831,8 @@ class IndustrialPendantWindow(QMainWindow):
         self.rover.pose.theta = 0.0
         self.viewport_main.agv_trail.clear()
         self.viewport_dual.agv_trail.clear()
+        if hasattr(self, 'arena_2d'):
+            self.arena_2d.reset_trail()
         self.drive_agv(0.0, 0.0)
 
     # =========================================================================

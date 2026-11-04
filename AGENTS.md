@@ -56,3 +56,4 @@ Si el usuario solicita deshacer o el código no funcionó como se esperaba:
 python scripts/agent_guard.py restore --file "<ruta_del_archivo>"
 ```
 El archivo regresará de inmediato a la copia de seguridad previa al cambio.
+

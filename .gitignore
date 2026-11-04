@@ -22,3 +22,6 @@ ENV/
 build/
 *.hex
 *.bin
+
+# Local Agent Backups
+backups/

@@ -3,8 +3,8 @@
 > **Instrucciones Obligatorias para los Agentes de Antigravity**:
 > 1. **Lectura Previa**: Revisa esta tabla antes de editar cualquier archivo.
 > 2. **Bloqueo Activo**: Si un archivo aparece en `🟡 IN PROGRESS`, **NO** lo toques; implementa tu lógica en otra capa o espera a que se libere.
-> 3. **Registrar Tarea**: Al iniciar una tarea, agrégala en `IN PROGRESS` (o usa `python scripts/taskboard_tool.py claim ...`).
-> 4. **Liberar Sección**: Al terminar y probar tu código, muévela a `🟢 COMPLETED` (o usa `python scripts/taskboard_tool.py release ...`).
+> 3. **Registrar Tarea**: Al iniciar una tarea, usa obligatoriamente `python scripts/agent_guard.py start --dev "<Nombre>" --task "<Tarea>" --files "<Archivos>"`.
+> 4. **Liberar Sección**: Al terminar y probar tu código, usa obligatoriamente `python scripts/agent_guard.py finish --dev "<Nombre>" --msg "<Commit Msg>"`.
 
 ---
 
@@ -17,6 +17,8 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Verificacion de respaldo y bloqueo | `config.py` | 2026-11-03 |
+| Gabriel | Suite Industrial PyQt6 con Viewport GPU 60 FPS y control multihilo dual | `main_qt.py`, `src/ui/qt/*` | 2026-11-03 |
 | Gabriel | Integración Cinemática DH, FK e IK real de 5 servos | `src/core/kinematics.py`, `src/core/collision.py` | 2026-10-27 |
 | Gabriel | Base móvil diferencial 2-DOF AGV con odometría discreta | `src/rover/differential_drive.py` | 2026-10-27 |
 | Gabriel | Controlador Dual (2 Personas / Carro maestro + Brazo) | `src/controllers/dual_operator_controller.py` | 2026-10-27 |
@@ -26,8 +28,7 @@
 ---
 
 ## 📌 BACKLOG / Tareas Pendientes para el Equipo
-- [ ] **Módulo GUI 1**: Stream de video en vivo con HUD de ArUco y cápsula (`src/ui/views/`)
-- [ ] **Módulo GUI 2**: Teleoperación multi-modo con Gamepad Xbox (Mando 1 Carro / Mando 2 Brazo)
-- [ ] **Módulo GUI 3**: Monitor de diagnósticos de cinemática (Matriz T04, manipulabilidad Yoshikawa w(q), comparación analítica vs numérica)
-- [ ] **Módulo GUI 4**: Lienzo interactivo de trazado de trayectorias (Waypoints y quintic polynomial)
-- [ ] **Firmware PCB**: Integrar firmware para ESP32/Arduino con drivers de motores de ruedas y servos en la PCB shield comercial
+- [ ] **Módulo AGV 1**: Control de 4 motores DC con 2x puentes H TB6612FNG y 4 llantas omnidireccionales 60MM-K
+- [ ] **Módulo Brazo 1**: Reemplazo de articulaciones de base y hombro por 2 motores a pasos con sensores de efecto Hall
+- [ ] **Módulo Visión 1**: Calibración de plano de agarre y Pick & Place con cámara USB
+- [ ] **Módulo GUI**: Pulido de layout y telemetría de motores en la suite PyQt6

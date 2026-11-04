@@ -69,12 +69,10 @@ class IndustrialPendantWindow(QMainWindow):
             'G': 0
         }
 
-        # Posición cartesiana objetivo (X, Y, Z, Pitch, Yaw)
-        self.target_x = 226.5
-        self.target_y = 0.0
-        self.target_z = 239.1
-        self.target_pitch = 0.0
-        self.target_yaw = 90.0
+        # Posición cartesiana objetivo (sincronizada inicialmente con la pose física de servos)
+        s1, s2, s3, s4, s5 = [self.servos[k] for k in ['B', 'H', 'C', 'P', 'Y']]
+        self.target_x, self.target_y, self.target_z, self.target_pitch = self.kin.get_ee_pose(s1, s2, s3, s4, s5)
+        self.target_yaw = float(s5)
 
         # Estados de conexión y seguridad
         self.is_hardware_connected = False
@@ -360,10 +358,16 @@ class IndustrialPendantWindow(QMainWindow):
         # Tarjeta Mando 1: Chasis AGV
         grp_m1 = QGroupBox("🚜 MANDO 1: CHASIS AGV (MAESTRO)")
         l_m1 = QVBoxLayout(grp_m1)
-        
+
+        h_m1_top = QHBoxLayout()
         self.lbl_m1_conn = QLabel("Slot 0: Buscando...")
         self.lbl_m1_conn.setStyleSheet("color: #E0AF68; font-weight: bold;")
-        l_m1.addWidget(self.lbl_m1_conn)
+        h_m1_top.addWidget(self.lbl_m1_conn)
+        btn_ping_m1 = QPushButton("🔔 Vibrar")
+        btn_ping_m1.setFixedWidth(70)
+        btn_ping_m1.clicked.connect(lambda: self.gamepad_worker.trigger_vibration(self.gamepad_worker.agv_slot, 0.85, 0.85, 400))
+        h_m1_top.addWidget(btn_ping_m1)
+        l_m1.addLayout(h_m1_top)
 
         self.bar_r2 = QProgressBar(); self.bar_r2.setRange(0, 100); self.bar_r2.setValue(0)
         self.lbl_r2 = QLabel("R2 (Avanzar): 0%")
@@ -390,9 +394,15 @@ class IndustrialPendantWindow(QMainWindow):
         grp_m2 = QGroupBox("🦾 MANDO 2: BRAZO ROBÓTICO (SUBORDINADO)")
         l_m2 = QVBoxLayout(grp_m2)
 
+        h_m2_top = QHBoxLayout()
         self.lbl_m2_conn = QLabel("Slot 1: Buscando...")
         self.lbl_m2_conn.setStyleSheet("color: #E0AF68; font-weight: bold;")
-        l_m2.addWidget(self.lbl_m2_conn)
+        h_m2_top.addWidget(self.lbl_m2_conn)
+        btn_ping_m2 = QPushButton("🔔 Vibrar")
+        btn_ping_m2.setFixedWidth(70)
+        btn_ping_m2.clicked.connect(lambda: self.gamepad_worker.trigger_vibration(self.gamepad_worker.arm_slot, 0.85, 0.85, 400))
+        h_m2_top.addWidget(btn_ping_m2)
+        l_m2.addLayout(h_m2_top)
 
         self.lbl_m2_gate = QLabel("ESTADO: HABILITADO PARA OPERAR")
         self.lbl_m2_gate.setStyleSheet("color: #9ECE6A; font-weight: bold;")
@@ -572,6 +582,10 @@ class IndustrialPendantWindow(QMainWindow):
         """Actualiza el ángulo del servo y sincroniza el gemelo 3D."""
         self.servos[key] = val
         lbl_ref.setText(f"{val}°")
+        # Resincronizar coordenadas objetivo cartesiano con la nueva pose física
+        s1, s2, s3, s4, s5 = [self.servos[k] for k in ['B', 'H', 'C', 'P', 'Y']]
+        self.target_x, self.target_y, self.target_z, self.target_pitch = self.kin.get_ee_pose(s1, s2, s3, s4, s5)
+        self.target_yaw = float(s5)
         self.update_robot_state()
         self.send_servo_command(key, val)
 
@@ -586,11 +600,9 @@ class IndustrialPendantWindow(QMainWindow):
         self.viewport_main.set_arm_state(points, matrices, s6 / 180.0)
         self.viewport_dual.set_arm_state(points, matrices, s6 / 180.0)
 
-        # Sincronizar etiquetas de posición cartesiana
-        self.target_x, self.target_y, self.target_z = x, y, z
-        self.target_pitch = pitch
-        self.target_yaw = float(s5)
-
+        # NOTA CLAVE: NO sobreescribir self.target_x, y, z aquí para evitar
+        # que el redondeo de los servos destruya la acumulación continua del mando.
+        # Solo actualizamos los SpinBoxes informativos y la etiqueta matemática:
         self.spin_x.blockSignals(True); self.spin_x.setValue(x); self.spin_x.blockSignals(False)
         self.spin_y.blockSignals(True); self.spin_y.setValue(y); self.spin_y.blockSignals(False)
         self.spin_z.blockSignals(True); self.spin_z.setValue(z); self.spin_z.blockSignals(False)
@@ -628,9 +640,15 @@ class IndustrialPendantWindow(QMainWindow):
 
         angles = self.kin.inverse_kinematics_iterative(tx, ty, tz, tp, s1, s2, s3, s4)
         if angles:
+            self.target_x, self.target_y, self.target_z = tx, ty, tz
+            self.target_pitch = tp
             for k, ang in zip(['B', 'H', 'C', 'P'], angles):
                 self.servos[k] = ang
+                self.joint_sliders[k].blockSignals(True)
                 self.joint_sliders[k].setValue(ang)
+                self.joint_sliders[k].blockSignals(False)
+                if k in self.joint_labels:
+                    self.joint_labels[k].setText(f"{ang}°")
                 self.send_servo_command(k, ang)
             self.update_robot_state()
         else:
@@ -666,7 +684,12 @@ class IndustrialPendantWindow(QMainWindow):
             self.joint_sliders[k].blockSignals(True)
             self.joint_sliders[k].setValue(ang)
             self.joint_sliders[k].blockSignals(False)
+            if k in self.joint_labels:
+                self.joint_labels[k].setText(f"{ang}°")
             self.send_servo_command(k, ang)
+        s1, s2, s3, s4, s5 = [self.servos[k] for k in ['B', 'H', 'C', 'P', 'Y']]
+        self.target_x, self.target_y, self.target_z, self.target_pitch = self.kin.get_ee_pose(s1, s2, s3, s4, s5)
+        self.target_yaw = float(s5)
         self.update_robot_state()
 
     def go_home(self):
@@ -674,8 +697,15 @@ class IndustrialPendantWindow(QMainWindow):
         home_angles = {'B': 90, 'H': 90, 'C': 0, 'P': 90, 'Y': 90, 'G': 0}
         for k, v in home_angles.items():
             self.servos[k] = v
+            self.joint_sliders[k].blockSignals(True)
             self.joint_sliders[k].setValue(v)
+            self.joint_sliders[k].blockSignals(False)
+            if k in self.joint_labels:
+                self.joint_labels[k].setText(f"{v}°")
             self.send_servo_command(k, v)
+        s1, s2, s3, s4, s5 = [home_angles[k] for k in ['B', 'H', 'C', 'P', 'Y']]
+        self.target_x, self.target_y, self.target_z, self.target_pitch = self.kin.get_ee_pose(s1, s2, s3, s4, s5)
+        self.target_yaw = float(s5)
         self.update_robot_state()
 
     def toggle_gripper(self):
@@ -683,8 +713,17 @@ class IndustrialPendantWindow(QMainWindow):
         curr = self.servos['G']
         new_val = 90 if curr < 45 else 0
         self.servos['G'] = new_val
+        self.joint_sliders['G'].blockSignals(True)
         self.joint_sliders['G'].setValue(new_val)
+        self.joint_sliders['G'].blockSignals(False)
+        if 'G' in self.joint_labels:
+            self.joint_labels['G'].setText(f"{new_val}°")
         self.send_servo_command('G', new_val)
+        if hasattr(self, 'lbl_m2_gripper'):
+            estado = "Abierta" if new_val < 45 else "Cerrada"
+            col = "#9ECE6A" if estado == "Abierta" else "#F7768E"
+            self.lbl_m2_gripper.setText(f"[ A ] Garra: {estado}")
+            self.lbl_m2_gripper.setStyleSheet(f"color: {col};")
         self.update_robot_state()
 
     # =========================================================================
@@ -695,30 +734,30 @@ class IndustrialPendantWindow(QMainWindow):
         """Actualiza los indicadores de telemetría sin bloquear el render."""
         m1_conn = t.get("m1_connected", False)
         m2_conn = t.get("m2_connected", False)
-        slot1 = t.get("agv_slot", 0)
-        slot2 = t.get("arm_slot", 1)
+        slot1 = t.get("agv_slot", -1)
+        slot2 = t.get("arm_slot", -1)
 
-        # Header Badges
-        if m1_conn:
-            self.badge_m1.setText(f"Mando 1 (AGV): Slot {slot1} Conectado")
+        # Header Badges e Indicadores de Tarjetas
+        if m1_conn and slot1 >= 0:
+            self.badge_m1.setText(f"Mando 1 (AGV): Slot {slot1} Activo")
             self.badge_m1.setStyleSheet("background-color: #24283B; border: 1px solid #9ECE6A; border-radius: 6px; padding: 6px 10px; color: #9ECE6A; font-weight: bold;")
-            self.lbl_m1_conn.setText(f"Slot {slot1}: Conectado")
+            self.lbl_m1_conn.setText(f"Slot {slot1}: Asignado a AGV")
             self.lbl_m1_conn.setStyleSheet("color: #9ECE6A; font-weight: bold;")
         else:
-            self.badge_m1.setText("Mando 1 (AGV): Desconectado")
+            self.badge_m1.setText("Mando 1 (AGV): Sin asignar")
             self.badge_m1.setStyleSheet("background-color: #24283B; border: 1px solid #F7768E; border-radius: 6px; padding: 6px 10px; color: #F7768E; font-weight: bold;")
-            self.lbl_m1_conn.setText(f"Slot {slot1}: Desconectado")
+            self.lbl_m1_conn.setText("Sin mando asignado / Inactivo")
             self.lbl_m1_conn.setStyleSheet("color: #F7768E; font-weight: bold;")
 
-        if m2_conn:
-            self.badge_m2.setText(f"Mando 2 (Brazo): Slot {slot2} Conectado")
+        if m2_conn and slot2 >= 0:
+            self.badge_m2.setText(f"Mando 2 (Brazo): Slot {slot2} Activo")
             self.badge_m2.setStyleSheet("background-color: #24283B; border: 1px solid #9ECE6A; border-radius: 6px; padding: 6px 10px; color: #9ECE6A; font-weight: bold;")
-            self.lbl_m2_conn.setText(f"Slot {slot2}: Conectado")
+            self.lbl_m2_conn.setText(f"Slot {slot2}: Asignado a Brazo")
             self.lbl_m2_conn.setStyleSheet("color: #9ECE6A; font-weight: bold;")
         else:
-            self.badge_m2.setText("Mando 2 (Brazo): Desconectado")
+            self.badge_m2.setText("Mando 2 (Brazo): Sin asignar")
             self.badge_m2.setStyleSheet("background-color: #24283B; border: 1px solid #F7768E; border-radius: 6px; padding: 6px 10px; color: #F7768E; font-weight: bold;")
-            self.lbl_m2_conn.setText(f"Slot {slot2}: Desconectado")
+            self.lbl_m2_conn.setText("Sin mando asignado / Inactivo")
             self.lbl_m2_conn.setStyleSheet("color: #F7768E; font-weight: bold;")
 
         # Actualizar barras Mando 1
@@ -770,6 +809,8 @@ class IndustrialPendantWindow(QMainWindow):
                 self.joint_sliders[k].blockSignals(True)
                 self.joint_sliders[k].setValue(ang)
                 self.joint_sliders[k].blockSignals(False)
+                if k in self.joint_labels:
+                    self.joint_labels[k].setText(f"{ang}°")
                 self.send_servo_command(k, ang)
             self.update_robot_state()
 
@@ -787,6 +828,8 @@ class IndustrialPendantWindow(QMainWindow):
                 self.joint_sliders['P'].blockSignals(True)
                 self.joint_sliders['P'].setValue(p_val)
                 self.joint_sliders['P'].blockSignals(False)
+                if 'P' in self.joint_labels:
+                    self.joint_labels['P'].setText(f"{p_val}°")
                 self.send_servo_command('P', p_val)
 
                 # Re-sincronizar target cartesiano para que la IK no pelee contra este movimiento manual
@@ -804,6 +847,8 @@ class IndustrialPendantWindow(QMainWindow):
                 self.joint_sliders['Y'].blockSignals(True)
                 self.joint_sliders['Y'].setValue(y_val)
                 self.joint_sliders['Y'].blockSignals(False)
+                if 'Y' in self.joint_labels:
+                    self.joint_labels['Y'].setText(f"{y_val}°")
                 self.send_servo_command('Y', y_val)
                 self.update_robot_state()
 
@@ -960,9 +1005,15 @@ class IndustrialPendantWindow(QMainWindow):
         s1, s2, s3, s4 = [self.servos[k] for k in ['B', 'H', 'C', 'P']]
         angles = self.kin.inverse_kinematics_iterative(x, y, z, 0.0, s1, s2, s3, s4)
         if angles:
+            self.target_x, self.target_y, self.target_z = x, y, z
+            self.target_pitch = 0.0
             for k, ang in zip(['B', 'H', 'C', 'P'], angles):
                 self.servos[k] = ang
+                self.joint_sliders[k].blockSignals(True)
                 self.joint_sliders[k].setValue(ang)
+                self.joint_sliders[k].blockSignals(False)
+                if k in self.joint_labels:
+                    self.joint_labels[k].setText(f"{ang}°")
                 self.send_servo_command(k, ang)
             self.update_robot_state()
 
@@ -974,10 +1025,25 @@ class IndustrialPendantWindow(QMainWindow):
 
         if active:
             msg = f"✅ Mandos Detectados por Windows: {len(active)}\n\n"
+            agv_s = self.gamepad_worker.agv_slot
+            arm_s = self.gamepad_worker.arm_slot
             for slot in range(4):
                 tag = "Conectado" if slot in active else "Libre"
-                role = " [MANDO 1: AGV]" if slot == self.gamepad_worker.agv_slot else (" [MANDO 2: BRAZO]" if slot == self.gamepad_worker.arm_slot else "")
+                role_parts = []
+                if slot == agv_s:
+                    role_parts.append("MANDO 1: AGV")
+                if slot == arm_s:
+                    role_parts.append("MANDO 2: BRAZO")
+                role = f" -> [{', '.join(role_parts)}]" if role_parts else ""
                 msg += f"• Slot {slot}: {tag}{role}\n"
+
+            if len(active) == 1:
+                curr_role = "MANDO 1 (AGV)" if agv_s == active[0] else "MANDO 2 (Brazo)"
+                msg += f"\n💡 Modo 1 Control Activo: El mando físico opera exclusivamente como {curr_role}.\nPresiona 'Intercambiar Mandos' para alternar de rol sin interferencias."
+            elif len(active) >= 2:
+                msg += f"\n💡 Modo Dual Activo: 2 mandos operando simultáneamente sin interferencia."
+
+            QMessageBox.information(self, "Diagnóstico de Mandos", msg)
             QMessageBox.information(self, "Diagnóstico de Mandos", msg)
         else:
             msg = (

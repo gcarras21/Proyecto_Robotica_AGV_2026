@@ -29,6 +29,7 @@ class GamepadWorker(QThread):
         self.running = True
         self.agv_slot = 0
         self.arm_slot = 1
+        self.single_slot_role = "agv"  # 'agv' o 'arm' cuando solo hay 1 mando conectado
         self.arm_authorized = True
 
         # Estados de flanco de subida (detección de pulsación única)
@@ -52,17 +53,37 @@ class GamepadWorker(QThread):
                     connected = XInput.get_connected()
                     active_slots = [i for i, c in enumerate(connected) if c]
 
-                    # Auto-asignación inteligente de slots si hay mandos activos
-                    if active_slots:
+                    # Auto-asignación inteligente y mutuamente excluyente de slots
+                    if len(active_slots) == 0:
+                        self.agv_slot = -1
+                        self.arm_slot = -1
+                        m1_conn = False
+                        m2_conn = False
+                    elif len(active_slots) == 1:
+                        # MODO 1 CONTROL: Asignación exclusiva según el rol actual
+                        ctrl_slot = active_slots[0]
+                        self.arm_authorized = True  # En modo 1 mando, el brazo siempre tiene autorización
+
+                        if self.single_slot_role == "agv":
+                            self.agv_slot = ctrl_slot
+                            self.arm_slot = -1
+                            m1_conn = True
+                            m2_conn = False
+                        else:  # "arm"
+                            self.agv_slot = -1
+                            self.arm_slot = ctrl_slot
+                            m1_conn = False
+                            m2_conn = True
+                    else:
+                        # MODO DUAL (2 o más mandos activos)
                         if self.agv_slot not in active_slots:
                             self.agv_slot = active_slots[0]
-                        if len(active_slots) >= 2 and self.arm_slot not in active_slots:
-                            rem = [s for s in active_slots if s != self.agv_slot]
-                            if rem:
-                                self.arm_slot = rem[0]
+                        rem = [s for s in active_slots if s != self.agv_slot]
+                        if self.arm_slot not in rem:
+                            self.arm_slot = rem[0]
 
-                    m1_conn = self.agv_slot < len(connected) and connected[self.agv_slot]
-                    m2_conn = self.arm_slot < len(connected) and connected[self.arm_slot]
+                        m1_conn = (0 <= self.agv_slot < len(connected) and connected[self.agv_slot])
+                        m2_conn = (0 <= self.arm_slot < len(connected) and connected[self.arm_slot])
 
                     telemetry = {
                         "connected_slots": active_slots,
@@ -148,10 +169,10 @@ class GamepadWorker(QThread):
                                     ly2 = 0.0
                                 else:
                                     lx2 = 0.0
-                                # Paso suave de 2.2 mm por tick (~65 mm/s continuo, idéntico a la versión previa)
-                                dx = ly2 * 2.2   # Avance frontal
-                                dy = -lx2 * 2.2  # Desplazamiento lateral
-                                dz = ry2 * 2.2   # Elevación Z
+                                # Paso suave de 4.5 mm por tick a escala completa (idéntico a main.py)
+                                dx = ly2 * 4.5   # Avance frontal
+                                dy = -lx2 * 4.5  # Desplazamiento lateral
+                                dz = ry2 * 4.5   # Elevación Z
                                 self.arm_cartesian_cmd.emit(dx, dy, dz)
 
                             # D-Pad para Orientación de Muñeca (Pitch y Yaw) regulado a 25 Hz
@@ -198,9 +219,35 @@ class GamepadWorker(QThread):
 
     @pyqtSlot()
     def swap_slots(self):
-        """Intercambia los roles de los mandos."""
-        self.agv_slot, self.arm_slot = self.arm_slot, self.agv_slot
-        self.trigger_vibration(self.agv_slot, 0.8, 0.8, 400)
+        """Intercambia los roles de los mandos de forma segura para 1 o 2 mandos."""
+        if not XInput:
+            return
+        try:
+            connected = XInput.get_connected()
+            active_slots = [i for i, c in enumerate(connected) if c]
+        except Exception:
+            active_slots = []
+
+        if len(active_slots) == 1:
+            ctrl_slot = active_slots[0]
+            if self.single_slot_role == "agv":
+                self.single_slot_role = "arm"
+                self.agv_slot = -1
+                self.arm_slot = ctrl_slot
+            else:
+                self.single_slot_role = "agv"
+                self.agv_slot = ctrl_slot
+                self.arm_slot = -1
+            self.trigger_vibration(ctrl_slot, 0.8, 0.8, 350)
+        elif len(active_slots) >= 2:
+            self.agv_slot, self.arm_slot = self.arm_slot, self.agv_slot
+            if self.agv_slot in active_slots:
+                self.trigger_vibration(self.agv_slot, 0.8, 0.8, 350)
+            if self.arm_slot in active_slots:
+                self.trigger_vibration(self.arm_slot, 0.5, 0.5, 200)
+        else:
+            self.single_slot_role = "arm" if self.single_slot_role == "agv" else "agv"
+            self.agv_slot, self.arm_slot = self.arm_slot, self.agv_slot
 
     @pyqtSlot(bool)
     def set_arm_authorized(self, authorized: bool):
@@ -210,7 +257,7 @@ class GamepadWorker(QThread):
 
     def trigger_vibration(self, slot: int, left: float, right: float, duration_ms: int):
         """Activa la vibración háptica en el mando indicado."""
-        if not XInput:
+        if not XInput or slot < 0:
             return
         try:
             connected = XInput.get_connected()

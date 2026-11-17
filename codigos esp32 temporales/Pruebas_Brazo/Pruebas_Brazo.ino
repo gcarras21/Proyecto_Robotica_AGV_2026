@@ -75,7 +75,7 @@ Servo servoGripper;
 // Estado de ángulos actuales (inician en Home de calibración)
 float currentAngleBase   = 0.0f;
 float currentAngleHombro = 90.0f;
-int   currentAngleCodo   = 0;
+int   currentAngleCodo   = 90;
 int   currentAnglePitch  = 90;
 int   currentAngleRoll   = 90;
 int   currentAngleGrip   = 35;
@@ -328,10 +328,10 @@ void setup() {
   servoRoll.attach(PIN_SERVO_ROLL, 500, 2500);
   servoGripper.attach(PIN_SERVO_GRIPPER, 500, 2500);
 
-  // Postura inicial Home
-  setServoCodo(0);       // Plegado de reposo
-  setServoPitch(90);    // Recto
-  setServoRoll(90);     // Centro
+  // Postura inicial Home (Natural y horizontal hacia el frente)
+  setServoCodo(90);      // Horizontal hacia el frente (0° es abajo, 180° es arriba)
+  setServoPitch(90);     // Nivelado
+  setServoRoll(90);      // Centro
   setServoGripper(35);   // Cerrado seguro
 
   Serial.println("ESP32: Pruebas_Brazo Listo (Sentido Hombro Invertido OK).");

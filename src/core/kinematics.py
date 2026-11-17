@@ -25,13 +25,13 @@ class Kinematics:
         Convierte ángulos de servo/stepper calibrados a radianes trigonométricos.
         - s1 (Base): 0° = al frente (Eje +X)
         - s2 (Hombro): 90° = Home vertical
-        - s3 (Codo): 0° = plegado arriba (como en la foto), 90° = al frente recto, 180° = abajo
+        - s3 (Codo): 0° = abajo (-90°), 90° = al frente horizontal (0°), 180° = arriba (+90°)
         - s4 (Pitch): 0° = arriba (+90°), 90° = nivelado horizontal (0°), 180° = abajo (-90°)
         - s5 (Roll): 0° = izquierda, 90° = centro, 180° = derecha
         """
         q1 = math.radians(s1)
         q2 = math.radians(s2)
-        q_forearm = math.radians(90.0 - s3)
+        q_forearm = math.radians(s3 - 90.0)
         q3 = q_forearm - q2
         q4 = math.radians(90.0 - s4)
         q5 = math.radians(s5 - 90.0)
@@ -86,7 +86,7 @@ class Kinematics:
         """
         q1 = math.radians(s1)
         q2 = math.radians(s2)
-        q_forearm = math.radians(90.0 - s3)
+        q_forearm = math.radians(s3 - 90.0)
         q_wrist = math.radians(90.0 - s4)
         ee_pitch_rad = q_forearm + q_wrist
         
@@ -119,7 +119,7 @@ class Kinematics:
         """Calcula la posición (X, Y, Z) y Pitch (grados) del efector final."""
         q1 = math.radians(s1)
         q2 = math.radians(s2)
-        q_forearm = math.radians(90.0 - s3)
+        q_forearm = math.radians(s3 - 90.0)
         q_wrist = math.radians(90.0 - s4)
         ee_pitch_rad = q_forearm + q_wrist
         
@@ -187,7 +187,7 @@ class Kinematics:
             dr_forearm = r_wrist - r_codo
             dz_forearm = z_wrist - z_codo
             q_forearm = math.atan2(dz_forearm, dr_forearm)
-            s3 = 90.0 - math.degrees(q_forearm)
+            s3 = 90.0 + math.degrees(q_forearm)
             
             q_wrist = pitch_rad - q_forearm
             s4 = 90.0 - math.degrees(q_wrist)

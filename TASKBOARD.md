@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Corregir seguimiento absoluto de pasos en hombro y base sin perdida por streaming serial | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-16 |
 | Gabriel | Corregir cinematica de pitch relativo a antebrazo y optimizar firmware ESP32 sin bloqueo | `src/core/kinematics.py`, `src/ui/qt/main_window.py`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-16 |
 | Gabriel | Corregir inversion fisica de codo en envio serial y mapear calibracion de pitch 16 deg recto | `src/ui/qt/main_window.py`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-16 |
 | Gabriel | Corregir cinematica directa inversa y postura Home para replicar exactamente foto 2 | `src/core/kinematics.py`, `config.py`, `src/ui/qt/main_window.py`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-16 |

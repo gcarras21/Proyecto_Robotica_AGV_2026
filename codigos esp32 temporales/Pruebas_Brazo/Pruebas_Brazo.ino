@@ -76,7 +76,7 @@ Servo servoGripper;
 float currentAngleBase   = 0.0f;
 float currentAngleHombro = 90.0f;
 int   currentAngleCodo   = 0;
-int   currentAnglePitch  = 90;
+int   currentAnglePitch  = 16;   // PWM 16° = Nivelado horizontal recto (según calibración)
 int   currentAngleRoll   = 90;
 int   currentAngleGrip   = 35;
 
@@ -330,7 +330,7 @@ void setup() {
 
   // Postura inicial Home (Exacta según Foto 2 y calibración física)
   setServoCodo(0);       // 0° = Arriba vertical (Home escalonado)
-  setServoPitch(90);     // 90° = Nivelado horizontal (Pitch 0°)
+  setServoPitch(16);     // 16° PWM = Nivelado horizontal recto (según calibración)
   setServoRoll(90);      // 90° = Centro
   setServoGripper(35);   // 35° = Cerrado seguro (calibración 35°-120°)
 

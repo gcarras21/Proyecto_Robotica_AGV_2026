@@ -1085,12 +1085,35 @@ class IndustrialPendantWindow(QMainWindow):
             self.btn_hw_connect.setText("🔌 Conectar Hardware")
             self.btn_hw_connect.setStyleSheet("background-color: #232738; color: #E0E6ED; border: 1px solid #282C3D; border-radius: 14px; padding: 4px 14px; font-weight: bold; font-size: 11px;")
 
-    def send_servo_command(self, motor_id, angle):
-        """Envía el comando por el puerto serie si está conectado."""
+    def angle_to_hardware_pwm(self, motor_id, angle):
+        """
+        Convierte ángulos de cinemática/UI a PWM físico según la calibración real:
+        - Codo ('C'): 0° Arriba (Gemelo) = PWM 0° (Físico), 90° Recto = PWM 93°, 180° Abajo = PWM 180°
+        - Pitch ('P'): 90° Recto (Gemelo) = PWM 16° (Físico), 0° Arriba = PWM 106°
+        """
         if motor_id == 'C':
-            angle = 180 - angle
+            # Codo: sentido idéntico al gemelo digital (0° arriba, 90° recto, 180° abajo)
+            if angle <= 90:
+                pwm = (float(angle) / 90.0) * 93.0
+            else:
+                pwm = 93.0 + ((float(angle) - 90.0) / 90.0) * (180.0 - 93.0)
+            return int(round(max(0, min(180, pwm))))
+        elif motor_id == 'P':
+            # Muñeca Pitch: calibración física verificada (0° Arriba = 106°, 90° Recto = 16°)
+            if angle <= 90:
+                t = float(angle) / 90.0
+                pwm = 106.0 + t * (16.0 - 106.0) # 106° a 16°
+            else:
+                t = (float(angle) - 90.0) / 90.0
+                pwm = 16.0 + t * (135.0 - 16.0)
+            return int(round(max(0, min(180, pwm))))
+        return int(round(angle))
+
+    def send_servo_command(self, motor_id, angle):
+        """Envía el comando por el puerto serie si está conectado con mapeo de calibración."""
+        hw_val = self.angle_to_hardware_pwm(motor_id, angle)
         if self.is_hardware_connected and self.serial_manager:
-            self.serial_manager.send_command(motor_id, angle)
+            self.serial_manager.send_command(motor_id, hw_val)
 
     # =========================================================================
     # VISIÓN ARTIFICIAL Y PICK & PLACE

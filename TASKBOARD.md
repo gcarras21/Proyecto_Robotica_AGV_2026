@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Actualizar medidas reales brazo L1=60 L2_L=60x120 L3=122 L5=110 muneca Pitch-Roll y calibraciones | `src/core/kinematics.py`, `src/ui/qt/widgets/gl_viewport.py`, `src/ui/qt/main_window.py`, `config.py` | 2026-11-16 |
 | Gabriel | Rediseno UI Industrial y articulacion de garra 3D | `src/ui/qt/main_window.py`, `src/ui/qt/widgets/gl_viewport.py`, `src/ui/qt/styles/tokyo_night.py` | 2026-11-04 |
 | Gabriel | Corregir swap 1 control y suavidad cartesiana brazo | `src/ui/qt/workers/gamepad_worker.py`, `src/ui/qt/main_window.py` | 2026-11-04 |
 | Gabriel | Reparar suavidad y sincronizacion de brazo con Mando 2 | `src/ui/qt/workers/gamepad_worker.py`, `src/ui/qt/main_window.py` | 2026-11-04 |

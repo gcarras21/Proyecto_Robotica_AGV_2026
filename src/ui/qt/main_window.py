@@ -52,27 +52,28 @@ class IndustrialPendantWindow(QMainWindow):
         # =====================================================================
         self.kin = Kinematics()
         self.col = CollisionEngine(self.kin)
-        self.rrt = RRT(self.kin, self.col)
+        self.rrt = RRT(self.col)
         self.rover = DifferentialDriveBase(wheel_radius_mm=ROVER_WHEEL_RADIUS, track_gauge_mm=180.0)
         
         self.serial_manager = None
         self.camera = None
         self.tracker = VisionTracker()
 
-        # Ángulos articulares actuales (Grados 0-180)
+        # Ángulos articulares actuales calibrados
         self.servos = {
-            'B': 90,
+            'B': 0,
             'H': 90,
             'C': 0,
             'P': 90,
             'Y': 90,
-            'G': 0
+            'G': 35
         }
 
         # Posición cartesiana objetivo (sincronizada inicialmente con la pose física de servos)
         s1, s2, s3, s4, s5 = [self.servos[k] for k in ['B', 'H', 'C', 'P', 'Y']]
         self.target_x, self.target_y, self.target_z, self.target_pitch = self.kin.get_ee_pose(s1, s2, s3, s4, s5)
-        self.target_yaw = float(s5)
+        self.target_roll = float(s5)
+        self.target_yaw = self.target_roll
 
         # Estados de conexión y seguridad
         self.is_hardware_connected = False
@@ -257,16 +258,16 @@ class IndustrialPendantWindow(QMainWindow):
 
         self.joint_sliders = {}
         self.joint_labels = {}
-        joint_names = [
-            ('B', 'Base', 90),
-            ('H', 'Hombro', 90),
-            ('C', 'Codo', 0),
-            ('P', 'Pitch', 90),
-            ('Y', 'Yaw', 90),
-            ('G', 'Garra', 0)
+        joint_configs = [
+            ('B', 'Base', -180, 180, 0),
+            ('H', 'Hombro', 0, 180, 90),
+            ('C', 'Codo', 0, 180, 0),
+            ('P', 'Pitch', 0, 180, 90),
+            ('Y', 'Roll', 0, 180, 90),
+            ('G', 'Garra', 35, 120, 35)
         ]
 
-        for k, name, default_val in joint_names:
+        for k, name, min_val, max_val, default_val in joint_configs:
             h_row = QHBoxLayout()
             h_row.setSpacing(6)
             lbl = QLabel(f"{name}:")
@@ -274,7 +275,7 @@ class IndustrialPendantWindow(QMainWindow):
             lbl.setStyleSheet("font-weight: 600; color: #E0E6ED;")
 
             slider = QSlider(Qt.Orientation.Horizontal)
-            slider.setRange(0, 180)
+            slider.setRange(min_val, max_val)
             slider.setValue(default_val)
 
             val_lbl = QLabel(f"{default_val}°")
@@ -578,11 +579,11 @@ class IndustrialPendantWindow(QMainWindow):
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
 
         dh_data = [
-            ("1 (Base)", "θ1", str(self.kin.L1), "0.0", "90.0"),
-            ("2 (Hombro)", "θ2", "0.0", str(self.kin.L2), "0.0"),
-            ("3 (Codo)", "θ3", "0.0", str(self.kin.L3), "0.0"),
-            ("4 (Pitch)", "θ4", "0.0", "0.0", "90.0"),
-            ("5 (Yaw/Roll)", "θ5", str(self.kin.L4), "0.0", "0.0"),
+            ("1 (Base NEMA17)", "θ1", str(round(self.kin.L1, 1)), "0.0", "90.0"),
+            ("2 (Hombro L 90°)", "θ2", "0.0", f"{self.kin.L2:.1f}", "0.0"),
+            ("3 (Codo 35kg)", "θ3", "0.0", str(round(self.kin.L3, 1)), "0.0"),
+            ("4 (Muñeca Pitch)", "θ4", "0.0", "0.0", "-90.0"),
+            ("5 (Muñeca Roll)", "θ5", str(round(self.kin.L5, 1)), "0.0", "0.0"),
         ]
         for row, data in enumerate(dh_data):
             for col, text in enumerate(data):
@@ -734,9 +735,10 @@ class IndustrialPendantWindow(QMainWindow):
         matrices = self.kin.get_dh_matrices(s1, s2, s3, s4, s5)
         x, y, z, pitch = self.kin.get_ee_pose(s1, s2, s3, s4, s5)
 
-        # Actualizar visores 3D en GPU
-        self.viewport_main.set_arm_state(points, matrices, s6 / 180.0)
-        self.viewport_dual.set_arm_state(points, matrices, s6 / 180.0)
+        # Actualizar visores 3D en GPU con apertura calibrada (35° a 120°)
+        norm_g = max(0.0, min(1.0, (s6 - 35.0) / (120.0 - 35.0)))
+        self.viewport_main.set_arm_state(points, matrices, norm_g)
+        self.viewport_dual.set_arm_state(points, matrices, norm_g)
 
         # NOTA CLAVE: NO sobreescribir self.target_x, y, z aquí para evitar
         # que el redondeo de los servos destruya la acumulación continua del mando.
@@ -818,7 +820,7 @@ class IndustrialPendantWindow(QMainWindow):
 
         start_conf = (s1, s2, s3, s4)
         goal_conf = tuple(angles)
-        path = self.rrt.plan(start_conf, goal_conf, max_iter=250)
+        path = self.rrt.plan(start_conf, goal_conf)
         if path:
             self.animate_trajectory(path)
         else:
@@ -845,7 +847,7 @@ class IndustrialPendantWindow(QMainWindow):
 
     def go_home(self):
         """Regresa el brazo a la postura de inicio segura."""
-        home_angles = {'B': 90, 'H': 90, 'C': 0, 'P': 90, 'Y': 90, 'G': 0}
+        home_angles = {'B': 0, 'H': 90, 'C': 0, 'P': 90, 'Y': 90, 'G': 35}
         for k, v in home_angles.items():
             self.servos[k] = v
             self.joint_sliders[k].blockSignals(True)
@@ -856,13 +858,14 @@ class IndustrialPendantWindow(QMainWindow):
             self.send_servo_command(k, v)
         s1, s2, s3, s4, s5 = [home_angles[k] for k in ['B', 'H', 'C', 'P', 'Y']]
         self.target_x, self.target_y, self.target_z, self.target_pitch = self.kin.get_ee_pose(s1, s2, s3, s4, s5)
-        self.target_yaw = float(s5)
+        self.target_roll = float(s5)
+        self.target_yaw = self.target_roll
         self.update_robot_state()
 
     def toggle_gripper(self):
-        """Abre o cierra la garra."""
+        """Abre o cierra la garra según los límites calibrados (35° cerrado, 120° abierto)."""
         curr = self.servos['G']
-        new_val = 90 if curr < 45 else 0
+        new_val = 120 if curr < 75 else 35
         self.servos['G'] = new_val
         self.joint_sliders['G'].blockSignals(True)
         self.joint_sliders['G'].setValue(new_val)
@@ -871,10 +874,10 @@ class IndustrialPendantWindow(QMainWindow):
             self.joint_labels['G'].setText(f"{new_val}°")
         self.send_servo_command('G', new_val)
         if hasattr(self, 'lbl_m2_gripper'):
-            estado = "Abierta" if new_val < 45 else "Cerrada"
-            col = "#9ECE6A" if estado == "Abierta" else "#F7768E"
-            self.lbl_m2_gripper.setText(f"[ A ] Garra: {estado}")
-            self.lbl_m2_gripper.setStyleSheet(f"color: {col};")
+            estado = "Abierta" if new_val > 75 else "Cerrada"
+            col = "#00E676" if estado == "Abierta" else "#FF5252"
+            self.lbl_m2_gripper.setText(f"[ A ] Garra: {estado} ({new_val}°)")
+            self.lbl_m2_gripper.setStyleSheet(f"color: {col}; font-weight: bold;")
         self.update_robot_state()
 
     # =========================================================================
@@ -1003,7 +1006,7 @@ class IndustrialPendantWindow(QMainWindow):
                 self.send_servo_command('Y', y_val)
                 self.update_robot_state()
 
-        self.lbl_m2_dpad.setText(f"[ D-Pad ] Pitch: {self.target_pitch:.1f}° | Yaw: {self.servos['Y']}°")
+        self.lbl_m2_dpad.setText(f"[ D-Pad ] Pitch: {self.target_pitch:.1f}° | Roll: {self.servos['Y']}°")
 
     @pyqtSlot(bool)
     def on_arm_auth_changed(self, authorized):

@@ -391,7 +391,7 @@ class GLRobotViewport(QOpenGLWidget):
         gl.glTranslatef(self.agv_x, self.agv_y, 60.0) # Cubierta del chasis
         gl.glRotatef(math.degrees(self.agv_theta), 0.0, 0.0, 1.0)
 
-        # 1. Base del Brazo (Turntable)
+        # 1. Base del Brazo (Turntable NEMA 17)
         gl.glColor3f(0.184, 0.208, 0.286)
         gl.glPushMatrix()
         gl.glTranslatef(0.0, 0.0, 0.0)
@@ -399,36 +399,44 @@ class GLRobotViewport(QOpenGLWidget):
         gluDisk(self.quadric, 0.0, 38.0, 24, 1)
         gl.glPopMatrix()
 
-        # 2. Articulaciones (Cilindros de articulación púrpuras) y Eslabones
+        # 2. Articulaciones y Eslabones
+        # pts: [Base, Hombro, Vértice_L_90, Codo, Muñeca, PuntaGarra]
         pts = self.arm_points
         num_pts = len(pts)
 
-        # Eslabón Base a Hombro (L1)
-        if num_pts > 1:
-            self._draw_link_cylinder(pts[0], pts[1], radius=15.0, color=(0.75, 0.78, 0.96))
-        # Eslabón Hombro a Codo (L2)
-        if num_pts > 2:
-            self._draw_link_cylinder(pts[1], pts[2], radius=14.0, color=(0.75, 0.78, 0.96))
-        # Eslabón Codo a Muñeca Pitch (L3)
-        if num_pts > 3:
-            self._draw_link_cylinder(pts[2], pts[3], radius=12.0, color=(0.75, 0.78, 0.96))
-        # Eslabón Muñeca Pitch a Muñeca Yaw / Cuello (L4)
-        if num_pts > 4:
-            self._draw_link_cylinder(pts[3], pts[4], radius=10.0, color=(0.75, 0.78, 0.96))
-        # Eslabón Muñeca Yaw a Base de Garra / Cabeza (L5)
-        if num_pts > 5:
-            self._draw_link_cylinder(pts[4], pts[5], radius=8.5, color=(0.75, 0.78, 0.96))
+        if num_pts >= 6:
+            # Eslabón Base a Eje de Hombro (L1 = 60mm)
+            self._draw_link_cylinder(pts[0], pts[1], radius=16.0, color=(0.75, 0.78, 0.96))
+            # Eslabón Hombro Tramo 1 en L a 90° (60mm)
+            self._draw_link_cylinder(pts[1], pts[2], radius=14.5, color=(0.70, 0.75, 0.95))
+            # Eslabón Hombro Tramo 2 en L a 90° (120mm) hacia Codo
+            self._draw_link_cylinder(pts[2], pts[3], radius=14.5, color=(0.70, 0.75, 0.95))
+            # Eslabón Codo a Muñeca esférica (L3 = 122mm)
+            self._draw_link_cylinder(pts[3], pts[4], radius=12.5, color=(0.75, 0.78, 0.96))
+            # Eslabón Muñeca a Punta Garra (L5 = 110mm)
+            self._draw_link_cylinder(pts[4], pts[5], radius=9.0, color=(0.75, 0.78, 0.96))
 
-        # Esferas de Articulación (#BB9AF7)
-        for i, p in enumerate(pts[:6]):
-            gl.glPushMatrix()
-            gl.glTranslatef(p[0], p[1], p[2])
-            gl.glColor3f(0.733, 0.604, 0.969) # #BB9AF7
-            r_sphere = 18.0 if i < 3 else (14.0 if i < 5 else 10.0)
-            gluSphere(self.quadric, r_sphere, 20, 20)
-            gl.glPopMatrix()
+            # Esferas de Articulación (#BB9AF7) en cada junta y vértice
+            sphere_radii = [18.0, 17.0, 14.0, 16.0, 14.0, 8.0]
+            for i, p in enumerate(pts[:6]):
+                gl.glPushMatrix()
+                gl.glTranslatef(p[0], p[1], p[2])
+                gl.glColor3f(0.733, 0.604, 0.969) # #BB9AF7
+                r_sphere = sphere_radii[i] if i < len(sphere_radii) else 10.0
+                gluSphere(self.quadric, r_sphere, 20, 20)
+                gl.glPopMatrix()
+        else:
+            # Fallback para 5 puntos legacy
+            for i in range(num_pts - 1):
+                self._draw_link_cylinder(pts[i], pts[i+1], radius=13.0, color=(0.75, 0.78, 0.96))
+            for p in pts:
+                gl.glPushMatrix()
+                gl.glTranslatef(p[0], p[1], p[2])
+                gl.glColor3f(0.733, 0.604, 0.969)
+                gluSphere(self.quadric, 14.0, 16, 16)
+                gl.glPopMatrix()
 
-        # 3. Garra Mecánica (Cabeza y 2 dedos orientados dinámicamente con T05)
+        # 3. Garra Mecánica (Palma y dedos orientados dinámicamente con T05)
         if self.arm_matrices and 'T05' in self.arm_matrices:
             T05 = self.arm_matrices['T05']
             gl.glPushMatrix()
@@ -443,7 +451,7 @@ class GLRobotViewport(QOpenGLWidget):
 
             # Dedos de la garra (Cian Neón Industrial #00E5FF)
             gl.glColor3f(0.0, 0.90, 1.0)
-            gap = 6.0 + (self.gripper_opening * 26.0) # gap entre dedos
+            gap = 6.0 + (self.gripper_opening * 28.0) # gap dinámico según apertura calibrada
             # Dedo Izquierdo (+Y)
             gl.glPushMatrix()
             gl.glTranslatef(12.0, gap / 2.0 + 3.0, 0.0)
@@ -464,7 +472,7 @@ class GLRobotViewport(QOpenGLWidget):
             gl.glColor3f(0.18, 0.20, 0.28)
             self._draw_box(16.0, 36.0, 16.0)
             gl.glColor3f(0.0, 0.90, 1.0)
-            gap = 6.0 + (self.gripper_opening * 26.0)
+            gap = 6.0 + (self.gripper_opening * 28.0)
             gl.glPushMatrix(); gl.glTranslatef(12.0, gap / 2.0 + 3.0, 0.0); self._draw_box(26.0, 6.0, 12.0); gl.glPopMatrix()
             gl.glPushMatrix(); gl.glTranslatef(12.0, -gap / 2.0 - 3.0, 0.0); self._draw_box(26.0, 6.0, 12.0); gl.glPopMatrix()
             gl.glPopMatrix()

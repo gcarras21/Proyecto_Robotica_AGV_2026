@@ -10,12 +10,12 @@ BAUD_RATE = 115200
 # Ajusta estos valores conforme vayas probando físicamente el brazo.
 
 JOINT_LIMITS = {
-    'B': {'min': -5, 'max': 185, 'init': 90},
-    'H': {'min': 15, 'max': 185, 'init': 90},
-    'C': {'min': -5, 'max': 185, 'init': 0},
-    'P': {'min': -5, 'max': 185, 'init': 90},
-    'Y': {'min': -5, 'max': 185, 'init': 90},
-    'G': {'min': 0, 'max': 180, 'init': 90}
+    'B': {'min': -180, 'max': 180, 'init': 0},
+    'H': {'min': 0, 'max': 180, 'init': 90},
+    'C': {'min': 0, 'max': 180, 'init': 0},
+    'P': {'min': 0, 'max': 180, 'init': 90},
+    'Y': {'min': 0, 'max': 180, 'init': 90},   # Roll axial de muñeca (0° izq, 90° centro, 180° der)
+    'G': {'min': 35, 'max': 120, 'init': 35}   # Gripper (35° cerrado, 120° abierto según calibración)
 }
 
 # --- Offsets de Visión Artificial ---

@@ -25,13 +25,13 @@ class Kinematics:
         - s1 (Base): 0° = al frente (Eje +X)
         - s2 (Hombro): 90° = Home vertical
         - s3 (Codo): 0° = arriba (vertical +Z), 90° = al frente horizontal (+X), 180° = abajo (-Z)
-        - s4 (Pitch): 0° = arriba (+90°), 90° = nivelado horizontal (0°), 180° = abajo (-90°)
+        - s4 (Pitch): ángulo relativo respecto al antebrazo (90° = perpendicular en L, compensa inclinación)
         - s5 (Roll): 0° = izquierda, 90° = centro, 180° = derecha
         """
         q1 = math.radians(s1)
         q2 = math.radians(s2)
         theta_forearm = math.radians(90.0 - s3)
-        theta_pitch = math.radians(90.0 - s4)
+        theta_pitch = theta_forearm - math.radians(s4)
         q5 = math.radians(s5 - 90.0)
         return q1, q2, theta_forearm, theta_pitch, q5
 
@@ -111,10 +111,10 @@ class Kinematics:
         z_wrist = z_codo + self.L3 * math.sin(theta_forearm)
         p_wrist = [r_wrist * math.cos(q1), r_wrist * math.sin(q1), z_wrist]
         
-        # Punta de Garra (TCP)
-        pitch_rad = math.radians(90.0 - s4)
-        r_ee = r_wrist + self.L5 * math.cos(pitch_rad)
-        z_ee = z_wrist + self.L5 * math.sin(pitch_rad)
+        # Punta de Garra (TCP): orientada con el pitch relativo acoplado al antebrazo
+        theta_gripper = theta_forearm - math.radians(s4)
+        r_ee = r_wrist + self.L5 * math.cos(theta_gripper)
+        z_ee = z_wrist + self.L5 * math.sin(theta_gripper)
         p_ee = [r_ee * math.cos(q1), r_ee * math.sin(q1), z_ee]
         
         return [p0, p1, p_bend, p_codo, p_wrist, p_ee]
@@ -132,10 +132,10 @@ class Kinematics:
         r_wrist = r_codo + self.L3 * math.cos(theta_forearm)
         z_wrist = z_codo + self.L3 * math.sin(theta_forearm)
         
-        pitch_deg = 90.0 - s4
-        pitch_rad = math.radians(pitch_deg)
-        r_ee = r_wrist + self.L5 * math.cos(pitch_rad)
-        z_ee = z_wrist + self.L5 * math.sin(pitch_rad)
+        theta_gripper = theta_forearm - math.radians(s4)
+        pitch_deg = math.degrees(theta_gripper)
+        r_ee = r_wrist + self.L5 * math.cos(theta_gripper)
+        z_ee = z_wrist + self.L5 * math.sin(theta_gripper)
         
         x_ee = r_ee * math.cos(q1)
         y_ee = r_ee * math.sin(q1)
@@ -195,7 +195,8 @@ class Kinematics:
             theta_forearm = math.atan2(dz_forearm, dr_forearm)
             s3 = 90.0 - math.degrees(theta_forearm)
             
-            s4 = 90.0 - pitch_deg
+            # Ángulo relativo de muñeca pitch: theta_gripper = theta_forearm - s4 => s4 = theta_forearm - pitch
+            s4 = math.degrees(theta_forearm) - pitch_deg
             
             if (b_min - 2 <= s1 <= b_max + 2 and
                 h_min - 2 <= s2 <= h_max + 2 and

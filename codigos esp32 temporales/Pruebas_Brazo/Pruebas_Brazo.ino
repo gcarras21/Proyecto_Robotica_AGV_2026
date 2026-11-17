@@ -7,23 +7,18 @@
  * 
  * Actuadores:
  *  - 2 Motores Paso a Paso NEMA 17 (Base y Hombro) con drivers A4988 / TMC2208 (1/16 microsteps)
- *  - 4 Servomotores (Codo 35kg, Muñeca Pitch, Muñeca Roll, Gripper/Pinza)
+ *  - 4 Servomotores:
+ *      * Codo: Servo 35kg (Rango físico 270°, mapeo exacto a writeMicroseconds)
+ *      * Muñeca Pitch: Rango 180°
+ *      * Muñeca Roll: Rango 180°
+ *      * Gripper/Pinza: Rango 180° (calibrado 35° cerrado a 120° abierto)
  * 
- * Corrección de Inversión FÍSICA:
- *  - El motor del HOMBRO tiene el sentido de giro invertido (DIR_INVERT_HOMBRO = true).
- *    Sumar grados (+) mueve el brazo hacia ARRIBA / ADELANTE.
- *    Restar grados (-) mueve el brazo hacia ABAJO / ATRÁS.
- * 
- * Protocolo Serial USB (115200 baudios):
- *  - Acepta comandos de la Suite PyQt6:
- *      'B:<angulo>' -> Mover Base (ej. B:0, B:45, B:-30)
- *      'H:<angulo>' -> Mover Hombro (ej. H:90, H:45)
- *      'C:<angulo>' -> Mover Codo (ej. C:0, C:90, C:180)
- *      'P:<angulo>' -> Mover Pitch (ej. P:90, P:0)
- *      'Y:<angulo>' o 'R:<angulo>' -> Mover Roll (ej. Y:90, R:45)
- *      'G:<angulo>' -> Mover Garra (ej. G:35 [cerrado], G:120 [abierto])
- *  - Acepta comandos de calibración:
- *      'PING', 'STOP', 'STEP_EN:0/1', 'SERVO:<id>:<angulo>', 'JOG:<id>:<pasos>:<dir>:<us>'
+ * Características Clave:
+ *  - Generación de micropasos 100% NO BLOQUEANTE (la CPU nunca se congela en bucles 'for').
+ *  - Lectura serial continua sin esperas ni timeouts para latencia cero (<1 ms).
+ *  - Sin saturación del buffer TX de UART (no spamea ecos innecesarios en streaming).
+ *  - Sentido de Hombro corregido (+ sube, - baja).
+ *  - Home escalonado idéntico al Gemelo Digital y a la calibración física real.
  * ======================================================================================
  */
 
@@ -41,49 +36,62 @@
 #define PIN_STEP_HOMBRO   25
 #define PIN_DIR_HOMBRO    33
 
-// --- HABILITADOR DE MOTORES PASO A PASO (Común) ---
-// En A4988 / TMC2208: LOW = Energizado / con torque, HIGH = Libre
+// --- HABILITADOR DE STEPPERS ---
+// LOW = Energizado / con torque, HIGH = Libre
 #define PIN_EN_STEPPERS   14
 
-// --- INVERSIÓN DE SENTIDO ---
+// --- INVERSIÓN DE SENTIDO FÍSICO ---
 #define DIR_INVERT_BASE    false
 #define DIR_INVERT_HOMBRO  true   // ¡Invertido para que + sea ARRIBA y - sea ABAJO!
 
 // --- SERVOMOTORES ---
-#define PIN_SERVO_CODO    18  // Servo 35 kg
-#define PIN_SERVO_PITCH    5  // Servo muñeca pitch
-#define PIN_SERVO_ROLL     4  // Servo muñeca roll
-#define PIN_SERVO_GRIPPER 13  // Servo pinza
+#define PIN_SERVO_CODO    18  // Servo 35 kg (270°)
+#define PIN_SERVO_PITCH    5  // Servo muñeca pitch (180°)
+#define PIN_SERVO_ROLL     4  // Servo muñeca roll (180°)
+#define PIN_SERVO_GRIPPER 13  // Servo pinza (180°)
 
 // ==========================================
 // CONFIGURACIÓN DE PASOS Y VELOCIDADES
 // ==========================================
-// En 1/16 de micropaso: 200 pasos * 16 = 3200 micropasos por vuelta de motor (360°)
-// Con reducción o directo: ~26.6667 micropasos por grado
-const float STEPS_PER_DEG = 26.6667f;
-const unsigned long STEP_PULSE_US = 2; // Ancho del pulso STEP en microsegundos
-const unsigned long STEP_DELAY_US = 550; // Velocidad de crucero (~60-70 RPM, suave y sin vibración)
+const float STEPS_PER_DEG = 26.6667f;       // 1/16 micropasos en motor 200 p/v (3200 p/rev)
+const unsigned long STEP_INTERVAL_US = 600; // Periodo entre pasos (~65 RPM, suave y sin vibración)
 
 // ==========================================
-// OBJETOS Y VARIABLES DE CONTROL
+// ESTRUCTURA DE CONTROL NO BLOQUEANTE PARA STEPPERS
 // ==========================================
+struct StepperAxis {
+  int stepPin;
+  int dirPin;
+  bool invert;
+  long stepsRemaining;
+  int dir;
+  unsigned long lastStepMicros;
+};
+
+StepperAxis stepperBase   = {PIN_STEP_BASE, PIN_DIR_BASE, DIR_INVERT_BASE, 0, 1, 0};
+StepperAxis stepperHombro = {PIN_STEP_HOMBRO, PIN_DIR_HOMBRO, DIR_INVERT_HOMBRO, 0, 1, 0};
+
+// Servos
 Servo servoCodo;
 Servo servoPitch;
 Servo servoRoll;
 Servo servoGripper;
 
-// Estado de ángulos actuales (inician en Home de calibración)
+// Estado de ángulos actuales
 float currentAngleBase   = 0.0f;
 float currentAngleHombro = 90.0f;
-int   currentAngleCodo   = 0;
-int   currentAnglePitch  = 16;   // PWM 16° = Nivelado horizontal recto (según calibración)
-int   currentAngleRoll   = 90;
-int   currentAngleGrip   = 35;
+int   currentPwmCodo     = 0;    // PWM 0° = Arriba vertical (Home escalonado)
+int   currentPwmPitch    = 16;   // PWM 16° = Nivelado horizontal recto (calibrado)
+int   currentPwmRoll     = 90;   // 90° = Centro
+int   currentPwmGrip     = 35;   // 35° = Cerrado seguro
 
 bool steppersEnabled = true;
 
+// Buffer de recepción Serial
+String serialBuffer = "";
+
 // ==========================================
-// FUNCIONES AUXILIARES PARA MOTORES A PASOS
+// FUNCIONES DE MOTORES PASO A PASO NO BLOQUEANTES
 // ==========================================
 
 void setSteppersEnabled(bool enable) {
@@ -91,42 +99,24 @@ void setSteppersEnabled(bool enable) {
   digitalWrite(PIN_EN_STEPPERS, enable ? LOW : HIGH);
 }
 
-// Genera un número de micropasos en una articulación paso a paso
-void stepAxis(int axis, long steps, int dir, unsigned long delayMicros = STEP_DELAY_US) {
-  if (!steppersEnabled || steps <= 0) return;
-
-  int stepPin = (axis == 0) ? PIN_STEP_BASE : PIN_STEP_HOMBRO;
-  int dirPin  = (axis == 0) ? PIN_DIR_BASE  : PIN_DIR_HOMBRO;
-  bool invert = (axis == 0) ? DIR_INVERT_BASE : DIR_INVERT_HOMBRO;
-
-  // Lógica de dirección física con compensación de inversión
-  bool dirState = (dir > 0);
-  if (invert) {
-    dirState = !dirState;
-  }
-  digitalWrite(dirPin, dirState ? HIGH : LOW);
-  delayMicroseconds(5); // Tiempo de establecimiento de dirección
-
-  // Emisión de tren de pulsos no bloqueante con delay
-  for (long i = 0; i < steps; i++) {
-    digitalWrite(stepPin, HIGH);
-    delayMicroseconds(STEP_PULSE_US);
-    digitalWrite(stepPin, LOW);
-    delayMicroseconds(delayMicros);
-  }
-}
-
-// Mueve una articulación NEMA 17 a un ángulo absoluto en grados
 void gotoStepperAngle(int axis, float targetDeg) {
   float currentDeg = (axis == 0) ? currentAngleBase : currentAngleHombro;
   float delta = targetDeg - currentDeg;
 
-  if (abs(delta) < 0.2f) return; // Umbral de zona muerta
+  if (abs(delta) < 0.2f) return; // Umbral de zona muerta para no sobrecargar micropasos
 
   long steps = (long)round(abs(delta) * STEPS_PER_DEG);
   int dir = (delta > 0) ? 1 : -1;
 
-  stepAxis(axis, steps, dir);
+  StepperAxis &st = (axis == 0) ? stepperBase : stepperHombro;
+  st.dir = dir;
+
+  bool dirState = (dir > 0);
+  if (st.invert) {
+    dirState = !dirState;
+  }
+  digitalWrite(st.dirPin, dirState ? HIGH : LOW);
+  st.stepsRemaining = steps;
 
   if (axis == 0) {
     currentAngleBase = targetDeg;
@@ -135,52 +125,89 @@ void gotoStepperAngle(int axis, float targetDeg) {
   }
 }
 
-// ==========================================
-// FUNCIONES DE CONTROL DE SERVOMOTORES
-// ==========================================
+// Generador de pulsos de micropasos ejecutado en el loop principal (0 ms bloqueo)
+inline void updateSteppers() {
+  if (!steppersEnabled) return;
+  unsigned long now = micros();
 
-void setServoCodo(int angle) {
-  angle = constrain(angle, 0, 180);
-  currentAngleCodo = angle;
-  servoCodo.write(angle);
+  // Eje Base
+  if (stepperBase.stepsRemaining > 0) {
+    if (now - stepperBase.lastStepMicros >= STEP_INTERVAL_US) {
+      stepperBase.lastStepMicros = now;
+      digitalWrite(stepperBase.stepPin, HIGH);
+      delayMicroseconds(2);
+      digitalWrite(stepperBase.stepPin, LOW);
+      stepperBase.stepsRemaining--;
+    }
+  }
+
+  // Eje Hombro
+  if (stepperHombro.stepsRemaining > 0) {
+    if (now - stepperHombro.lastStepMicros >= STEP_INTERVAL_US) {
+      stepperHombro.lastStepMicros = now;
+      digitalWrite(stepperHombro.stepPin, HIGH);
+      delayMicroseconds(2);
+      digitalWrite(stepperHombro.stepPin, LOW);
+      stepperHombro.stepsRemaining--;
+    }
+  }
 }
 
-void setServoPitch(int angle) {
-  angle = constrain(angle, 0, 180);
-  currentAnglePitch = angle;
-  servoPitch.write(angle);
+// ==========================================
+// FUNCIONES DE CONTROL DE SERVOMOTORES (MICROSEGUNDOS EXACTOS)
+// ==========================================
+
+// Codo: Servo de 35 kg con rango físico de 270° (500 a 2500 us)
+void setServoCodoPwm(int pwmVal) {
+  pwmVal = constrain(pwmVal, 0, 270);
+  currentPwmCodo = pwmVal;
+  int us = map(pwmVal, 0, 270, 500, 2500);
+  servoCodo.writeMicroseconds(us);
 }
 
-void setServoRoll(int angle) {
-  angle = constrain(angle, 0, 180);
-  currentAngleRoll = angle;
-  servoRoll.write(angle);
+// Muñeca Pitch: Servo estándar 180° (500 a 2500 us)
+void setServoPitchPwm(int pwmVal) {
+  pwmVal = constrain(pwmVal, 0, 180);
+  currentPwmPitch = pwmVal;
+  int us = map(pwmVal, 0, 180, 500, 2500);
+  servoPitch.writeMicroseconds(us);
 }
 
-void setServoGripper(int angle) {
-  // Rango seguro calibrado: 35° cerrado a 120° abierto
-  angle = constrain(angle, 35, 120);
-  currentAngleGrip = angle;
-  servoGripper.write(angle);
+// Muñeca Roll: Servo estándar 180° (500 a 2500 us)
+void setServoRollPwm(int pwmVal) {
+  pwmVal = constrain(pwmVal, 0, 180);
+  currentPwmRoll = pwmVal;
+  int us = map(pwmVal, 0, 180, 500, 2500);
+  servoRoll.writeMicroseconds(us);
+}
+
+// Gripper/Pinza: Rango calibrado 35° (cerrado) a 120° (abierto)
+void setServoGripperPwm(int pwmVal) {
+  pwmVal = constrain(pwmVal, 35, 120);
+  currentPwmGrip = pwmVal;
+  int us = map(pwmVal, 0, 180, 500, 2500);
+  servoGripper.writeMicroseconds(us);
 }
 
 // ==========================================
-// PARSER DE COMANDOS SERIALES
+// PARSER DE COMANDOS SERIALES DE ALTA VELOCIDAD
 // ==========================================
 
-void processCommand(String cmd) {
+void processCommand(String &cmd) {
   cmd.trim();
   if (cmd.length() == 0) return;
 
-  // 1. Comando PING
+  // 1. Comando PING (diagnóstico de conexión)
   if (cmd == "PING") {
     Serial.println("PONG");
     return;
   }
 
-  // 2. Parada de Emergencia
+  // 2. Paro de Emergencia
   if (cmd == "STOP") {
     setSteppersEnabled(false);
+    stepperBase.stepsRemaining = 0;
+    stepperHombro.stepsRemaining = 0;
     Serial.println("OK:STOP");
     return;
   }
@@ -189,13 +216,12 @@ void processCommand(String cmd) {
   if (cmd.startsWith("STEP_EN:")) {
     int val = cmd.substring(8).toInt();
     setSteppersEnabled(val == 1);
-    Serial.print("OK:STEP_EN:");
-    Serial.println(val);
+    Serial.println(String("OK:STEP_EN:") + val);
     return;
   }
 
-  // 4. Formato Suite PyQt6 ('M:<angulo>')
-  // Ejemplo: B:0, H:90, C:45, P:90, Y:90, R:90, G:35
+  // 4. Formato de Control Rápido ('M:<valor>')
+  // B: Base, H: Hombro, C: Codo, P: Pitch, Y/R: Roll, G: Gripper
   if (cmd.length() >= 3 && cmd.charAt(1) == ':') {
     char motor = cmd.charAt(0);
     float val = cmd.substring(2).toFloat();
@@ -203,94 +229,49 @@ void processCommand(String cmd) {
     switch (motor) {
       case 'B': // Base (NEMA 17)
         gotoStepperAngle(0, val);
-        Serial.print("OK:B:");
-        Serial.println(val);
         break;
 
-      case 'H': // Hombro (NEMA 17 con inversión corregida)
+      case 'H': // Hombro (NEMA 17)
         gotoStepperAngle(1, val);
-        Serial.print("OK:H:");
-        Serial.println(val);
         break;
 
       case 'C': // Codo (Servo 35kg)
-        setServoCodo((int)val);
-        Serial.print("OK:C:");
-        Serial.println((int)val);
+        setServoCodoPwm((int)val);
         break;
 
       case 'P': // Pitch (Servo)
-        setServoPitch((int)val);
-        Serial.print("OK:P:");
-        Serial.println((int)val);
+        setServoPitchPwm((int)val);
         break;
 
       case 'Y': // Roll (Servo)
       case 'R':
-        setServoRoll((int)val);
-        Serial.print("OK:R:");
-        Serial.println((int)val);
+        setServoRollPwm((int)val);
         break;
 
-      case 'G': // Gripper (Servo calibrado 35° - 120°)
-        setServoGripper((int)val);
-        Serial.print("OK:G:");
-        Serial.println((int)val);
+      case 'G': // Gripper
+        setServoGripperPwm((int)val);
         break;
 
       default:
-        Serial.print("ERR:UNKNOWN_MOTOR:");
-        Serial.println(motor);
         break;
     }
     return;
   }
 
-  // 5. Formato de Calibración / Jog ('JOG:<axis>:<steps>:<dir>:<us>')
-  if (cmd.startsWith("JOG:")) {
-    int p1 = cmd.indexOf(':');
-    int p2 = cmd.indexOf(':', p1 + 1);
-    int p3 = cmd.indexOf(':', p2 + 1);
-    int p4 = cmd.indexOf(':', p3 + 1);
-
-    if (p1 > 0 && p2 > 0 && p3 > 0 && p4 > 0) {
-      int axis = cmd.substring(p1 + 1, p2).toInt();
-      long steps = cmd.substring(p2 + 1, p3).toInt();
-      int dir = cmd.substring(p3 + 1, p4).toInt();
-      unsigned long us = cmd.substring(p4 + 1).toInt();
-      if (us < 200) us = STEP_DELAY_US;
-
-      stepAxis(axis, steps, dir, us);
-
-      float degMoved = (float)steps / STEPS_PER_DEG * (dir > 0 ? 1.0f : -1.0f);
-      if (axis == 0) currentAngleBase += degMoved;
-      else currentAngleHombro += degMoved;
-
-      Serial.print("OK:JOG:");
-      Serial.println(axis);
-      return;
-    }
-  }
-
-  // 6. Formato de Servos de Calibración ('SERVO:<id>:<angulo>')
+  // 5. Formato de Calibración Servo ('SERVO:<id>:<pwm>')
   if (cmd.startsWith("SERVO:")) {
     int p1 = cmd.indexOf(':');
     int p2 = cmd.indexOf(':', p1 + 1);
     if (p2 > 0) {
       int id = cmd.substring(p1 + 1, p2).toInt();
       int ang = cmd.substring(p2 + 1).toInt();
-      if (id == 0) setServoCodo(ang);
-      else if (id == 1) setServoPitch(ang);
-      else if (id == 2) setServoRoll(ang);
-      else if (id == 3) setServoGripper(ang);
-      Serial.print("OK:SERVO:");
-      Serial.println(id);
+      if (id == 0) setServoCodoPwm(ang);
+      else if (id == 1) setServoPitchPwm(ang);
+      else if (id == 2) setServoRollPwm(ang);
+      else if (id == 3) setServoGripperPwm(ang);
       return;
     }
   }
-
-  Serial.print("ERR:UNKNOWN_CMD:");
-  Serial.println(cmd);
 }
 
 // ==========================================
@@ -299,9 +280,9 @@ void processCommand(String cmd) {
 
 void setup() {
   Serial.begin(115200);
-  delay(500);
+  delay(200);
 
-  // Configurar pines de Steppers
+  // Configuración de pines de Steppers
   pinMode(PIN_STEP_BASE, OUTPUT);
   pinMode(PIN_DIR_BASE, OUTPUT);
   pinMode(PIN_STEP_HOMBRO, OUTPUT);
@@ -312,7 +293,7 @@ void setup() {
   digitalWrite(PIN_STEP_HOMBRO, LOW);
   setSteppersEnabled(true);
 
-  // Asignar temporizadores y pines de Servomotores en ESP32
+  // Asignar temporizadores y periodos para ESP32Servo
   ESP32PWM::allocateTimer(0);
   ESP32PWM::allocateTimer(1);
   ESP32PWM::allocateTimer(2);
@@ -329,17 +310,32 @@ void setup() {
   servoGripper.attach(PIN_SERVO_GRIPPER, 500, 2500);
 
   // Postura inicial Home (Exacta según Foto 2 y calibración física)
-  setServoCodo(0);       // 0° = Arriba vertical (Home escalonado)
-  setServoPitch(16);     // 16° PWM = Nivelado horizontal recto (según calibración)
-  setServoRoll(90);      // 90° = Centro
-  setServoGripper(35);   // 35° = Cerrado seguro (calibración 35°-120°)
+  setServoCodoPwm(0);       // PWM 0 = Arriba vertical (Home escalonado)
+  setServoPitchPwm(16);     // PWM 16 = Nivelado horizontal recto (según calibración)
+  setServoRollPwm(90);      // PWM 90 = Centro
+  setServoGripperPwm(35);   // PWM 35 = Cerrado seguro (calibración 35°-120°)
 
-  Serial.println("ESP32: Pruebas_Brazo Listo (Sentido Hombro Invertido OK).");
+  Serial.println("ESP32: Pruebas_Brazo Listo (Modo No Bloqueante + 270 Deg Codo OK).");
 }
 
 void loop() {
-  if (Serial.available() > 0) {
-    String cmd = Serial.readStringUntil('\n');
-    processCommand(cmd);
+  // 1. Generación fluida de pasos sin bloqueo de CPU
+  updateSteppers();
+
+  // 2. Procesamiento de comandos seriales con buffer continuo
+  while (Serial.available() > 0) {
+    char c = (char)Serial.read();
+    if (c == '\n' || c == '\r') {
+      if (serialBuffer.length() > 0) {
+        processCommand(serialBuffer);
+        serialBuffer = "";
+      }
+    } else {
+      if (serialBuffer.length() < 64) {
+        serialBuffer += c;
+      }
+    }
+    // Mantiene el tren de pulsos activo durante la recepción
+    updateSteppers();
   }
 }

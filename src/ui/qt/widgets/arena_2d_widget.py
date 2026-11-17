@@ -62,7 +62,7 @@ class AGVArena2DWidget(QWidget):
         cx, cy = w / 2.0, h / 2.0
 
         # Fondo del widget
-        painter.fillRect(self.rect(), QColor("#16161E"))
+        painter.fillRect(self.rect(), QColor("#151312"))
 
         # Escala: la arena es de 1000 mm x 1000 mm (-500 a +500)
         # Dejamos un margen del 10% (1100 mm totales)
@@ -76,7 +76,7 @@ class AGVArena2DWidget(QWidget):
             return sx, sy
 
         # 1. Cuadrícula de la Arena (-500 a +500 en pasos de 100 mm)
-        painter.setPen(QPen(QColor("#2F3549"), 1, Qt.PenStyle.SolidLine))
+        painter.setPen(QPen(QColor("#2E2722"), 1, Qt.PenStyle.SolidLine))
         for val in range(-500, 501, 100):
             # Líneas horizontales
             x1, y1 = to_screen(val, -500)
@@ -88,7 +88,7 @@ class AGVArena2DWidget(QWidget):
             painter.drawLine(int(x1), int(y1), int(x2), int(y2))
 
         # Ejes centrales (X=0, Y=0)
-        painter.setPen(QPen(QColor("#414868"), 1.5, Qt.PenStyle.DashLine))
+        painter.setPen(QPen(QColor("#4A3E36"), 1.5, Qt.PenStyle.DashLine))
         x1, y1 = to_screen(-500, 0); x2, y2 = to_screen(500, 0)
         painter.drawLine(int(x1), int(y1), int(x2), int(y2))
         x1, y1 = to_screen(0, -500); x2, y2 = to_screen(0, 500)
@@ -104,13 +104,13 @@ class AGVArena2DWidget(QWidget):
             QPointF(*wall_p0), QPointF(*wall_p1),
             QPointF(*wall_p2), QPointF(*wall_p3)
         ])
-        painter.setPen(QPen(QColor("#7AA2F7"), 2.5))
-        painter.setBrush(QColor(36, 40, 59, 120))
+        painter.setPen(QPen(QColor("#FF7A00"), 2.5))
+        painter.setBrush(QColor(44, 38, 35, 130))
         painter.drawPolygon(arena_poly)
 
         # 3. Rastro de la Trayectoria (Odometría en el piso)
         if len(self.trail) > 1:
-            painter.setPen(QPen(QColor("#7DCFFF"), 2, Qt.PenStyle.DashLine))
+            painter.setPen(QPen(QColor("#FFA940"), 2, Qt.PenStyle.DashLine))
             for i in range(len(self.trail) - 1):
                 p_a = to_screen(*self.trail[i])
                 p_b = to_screen(*self.trail[i+1])
@@ -129,8 +129,8 @@ class AGVArena2DWidget(QWidget):
         ch_w = 180.0 * scale
 
         # Cuerpo del chasis
-        painter.setPen(QPen(QColor("#7AA2F7"), 2))
-        painter.setBrush(QBrush(QColor("#24283B")))
+        painter.setPen(QPen(QColor("#FF7A00"), 2))
+        painter.setBrush(QBrush(QColor("#26211E")))
         painter.drawRoundedRect(int(-ch_w/2), int(-ch_l/2), int(ch_w), int(ch_l), 8, 8)
 
         # 4 Ruedas Omnidireccionales 60MM-K (Amarillas con rodillos oscuros)
@@ -144,13 +144,13 @@ class AGVArena2DWidget(QWidget):
             (-ch_l/2 + 38*scale, -ch_w/2 - wh_w - 2*scale) # RR
         ]
 
-        painter.setPen(QPen(QColor("#B38600"), 1.5))
-        painter.setBrush(QBrush(QColor("#FFCC00")))
+        painter.setPen(QPen(QColor("#D97706"), 1.5))
+        painter.setBrush(QBrush(QColor("#F59E0B")))
         for ox, oy in wheel_offsets:
             painter.drawRoundedRect(int(oy), int(-ox - wh_r/2), int(wh_w), int(wh_r), 3, 3)
 
         # Flecha de Dirección Frontal Naranja (+X)
-        painter.setPen(QPen(QColor("#FF9E64"), 3))
+        painter.setPen(QPen(QColor("#FF5722"), 3))
         painter.drawLine(0, 0, 0, int(-ch_l/2 - 18*scale))
         painter.drawLine(0, int(-ch_l/2 - 18*scale), -6, int(-ch_l/2 - 8*scale))
         painter.drawLine(0, int(-ch_l/2 - 18*scale), 6, int(-ch_l/2 - 8*scale))
@@ -159,20 +159,20 @@ class AGVArena2DWidget(QWidget):
 
         # 5. Overlay HUD con Telemetría
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(22, 22, 30, 210))
+        painter.setBrush(QColor(27, 24, 22, 220))
         painter.drawRoundedRect(12, 12, 270, 95, 8, 8)
 
         painter.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        painter.setPen(QColor("#7AA2F7"))
+        painter.setPen(QColor("#FF7A00"))
         painter.drawText(22, 32, "ARENA 2D - TELEMETRÍA AGV")
 
         painter.setFont(QFont("Segoe UI", 9))
-        painter.setPen(QColor("#C0CAF5"))
+        painter.setPen(QColor("#FBF7F5"))
         painter.drawText(22, 52, f"Pose: X={self.pose_x:.1f} mm | Y={self.pose_y:.1f} mm")
         painter.drawText(22, 70, f"Orientación: θ = {math.degrees(self.pose_theta):.1f}°")
 
         painter.setFont(QFont("Segoe UI", 8))
-        painter.setPen(QColor("#9ECE6A"))
+        painter.setPen(QColor("#22C55E"))
         painter.drawText(22, 90, f"TB6612FNG: ωL={self.w_fl:.1f} | ωR={self.w_fr:.1f} rad/s")
 
         painter.end()

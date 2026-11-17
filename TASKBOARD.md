@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Tema visual naranja aesthetic en suite PyQt6 | `src/ui/qt/styles/tokyo_night.py`, `src/ui/qt/main_window.py`, `src/ui/qt/widgets/arena_2d_widget.py`, `src/ui/qt/widgets/gl_viewport.py` | 2026-11-16 |
 | Gabriel | Alinear convencion angular de hombro en cinematica y firmware con calibracion real | `src/core/kinematics.py`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-16 |
 | Gabriel | Corregir seguimiento absoluto de pasos en hombro y base sin perdida por streaming serial | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-16 |
 | Gabriel | Corregir cinematica de pitch relativo a antebrazo y optimizar firmware ESP32 sin bloqueo | `src/core/kinematics.py`, `src/ui/qt/main_window.py`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-16 |

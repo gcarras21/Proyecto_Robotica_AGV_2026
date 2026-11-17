@@ -63,7 +63,7 @@ class IndustrialPendantWindow(QMainWindow):
         self.servos = {
             'B': 0,
             'H': 90,
-            'C': 90,
+            'C': 0,
             'P': 90,
             'Y': 90,
             'G': 35
@@ -261,7 +261,7 @@ class IndustrialPendantWindow(QMainWindow):
         joint_configs = [
             ('B', 'Base', -180, 180, 0),
             ('H', 'Hombro', 0, 180, 90),
-            ('C', 'Codo', 0, 180, 90),
+            ('C', 'Codo', 0, 180, 0),
             ('P', 'Pitch', 0, 180, 90),
             ('Y', 'Roll', 0, 180, 90),
             ('G', 'Garra', 35, 120, 35)
@@ -847,7 +847,7 @@ class IndustrialPendantWindow(QMainWindow):
 
     def go_home(self):
         """Regresa el brazo a la postura de inicio segura."""
-        home_angles = {'B': 0, 'H': 90, 'C': 90, 'P': 90, 'Y': 90, 'G': 35}
+        home_angles = {'B': 0, 'H': 90, 'C': 0, 'P': 90, 'Y': 90, 'G': 35}
         for k, v in home_angles.items():
             self.servos[k] = v
             self.joint_sliders[k].blockSignals(True)

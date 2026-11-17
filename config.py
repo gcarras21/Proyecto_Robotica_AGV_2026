@@ -12,7 +12,7 @@ BAUD_RATE = 115200
 JOINT_LIMITS = {
     'B': {'min': -180, 'max': 180, 'init': 0},
     'H': {'min': 0, 'max': 180, 'init': 90},
-    'C': {'min': 0, 'max': 180, 'init': 90},   # Codo (90° = nivelado horizontal hacia el frente)
+    'C': {'min': 0, 'max': 180, 'init': 0},   # Codo (0° = vertical arriba según Foto 2 y calibración)
     'P': {'min': 0, 'max': 180, 'init': 90},
     'Y': {'min': 0, 'max': 180, 'init': 90},   # Roll axial de muñeca (0° izq, 90° centro, 180° der)
     'G': {'min': 35, 'max': 120, 'init': 35}   # Gripper (35° cerrado, 120° abierto según calibración)

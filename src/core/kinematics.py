@@ -14,8 +14,7 @@ class Kinematics:
         self.L2_a = 60.0 # Tramo 1 del hombro (eje a vértice 90°)
         self.L2_b = 120.0# Tramo 2 del hombro (vértice 90° a codo)
         self.L2 = math.sqrt(self.L2_a**2 + self.L2_b**2) # Hipotenusa efectiva ~134.164 mm
-        self.alpha_L2 = math.atan2(self.L2_a, self.L2_b) # Desfase angular ~26.565°
-        self.beta_L2 = math.pi / 2.0 - self.alpha_L2     # Complemento ~63.435°
+        self.phi0 = math.atan2(self.L2_b, self.L2_a)     # Desfase angular del codo respecto a Tramo 1 (~63.435°)
         self.L3 = 122.0  # Codo a Muñeca esférica (Pitch + Roll)
         self.L4 = 0.0    # Desacoplamiento concéntrico Pitch-Roll
         self.L5 = 110.0  # Muñeca esférica a Punta de Garra (TCP)
@@ -25,17 +24,16 @@ class Kinematics:
         Convierte ángulos de servo/stepper calibrados a radianes trigonométricos.
         - s1 (Base): 0° = al frente (Eje +X)
         - s2 (Hombro): 90° = Home vertical
-        - s3 (Codo): 0° = abajo (-90°), 90° = al frente horizontal (0°), 180° = arriba (+90°)
+        - s3 (Codo): 0° = arriba (vertical +Z), 90° = al frente horizontal (+X), 180° = abajo (-Z)
         - s4 (Pitch): 0° = arriba (+90°), 90° = nivelado horizontal (0°), 180° = abajo (-90°)
         - s5 (Roll): 0° = izquierda, 90° = centro, 180° = derecha
         """
         q1 = math.radians(s1)
         q2 = math.radians(s2)
-        q_forearm = math.radians(s3 - 90.0)
-        q3 = q_forearm - q2
-        q4 = math.radians(90.0 - s4)
+        theta_forearm = math.radians(90.0 - s3)
+        theta_pitch = math.radians(90.0 - s4)
         q5 = math.radians(s5 - 90.0)
-        return q1, q2, q3, q4, q5
+        return q1, q2, theta_forearm, theta_pitch, q5
 
     def dh_matrix(self, theta, a, d, alpha):
         """Calcula la matriz de transformación homogénea 4x4 de Denavit-Hartenberg."""
@@ -55,29 +53,35 @@ class Kinematics:
         ], dtype=float)
 
     def get_dh_matrices(self, s1, s2, s3, s4, s5=90):
-        """Devuelve las matrices 4x4 evaluadas en el instante actual."""
-        q1, q2, q3, q4, q5 = self.servo_to_math_angles(s1, s2, s3, s4, s5)
+        """Devuelve la matriz de transformación 4x4 evaluada para el efector final (Garra)."""
+        x_ee, y_ee, z_ee, pitch_deg = self.get_ee_pose(s1, s2, s3, s4, s5)
+        q1 = math.radians(s1)
+        p_rad = math.radians(pitch_deg)
+        q5 = math.radians(s5 - 90.0)
         
-        # Parámetros DH estándar: [theta, a, d, alpha]
-        T01 = self.dh_matrix(q1, 0.0, self.L1, math.pi / 2.0)
-        T12 = self.dh_matrix(q2, self.L2, 0.0, 0.0)
-        T23 = self.dh_matrix(q3, self.L3, 0.0, 0.0)
-        T34 = self.dh_matrix(q4, self.L4, 0.0, -math.pi / 2.0)
+        # Matriz de rotación completa: Base (Z) * Pitch (-Y) * Roll (X)
+        Rz = np.array([
+            [math.cos(q1), -math.sin(q1), 0.0],
+            [math.sin(q1),  math.cos(q1), 0.0],
+            [0.0, 0.0, 1.0]
+        ], dtype=float)
+        Ry = np.array([
+            [math.cos(-p_rad), 0.0, math.sin(-p_rad)],
+            [0.0, 1.0, 0.0],
+            [-math.sin(-p_rad), 0.0, math.cos(-p_rad)]
+        ], dtype=float)
+        Rx = np.array([
+            [1.0, 0.0, 0.0],
+            [0.0, math.cos(q5), -math.sin(q5)],
+            [0.0, math.sin(q5),  math.cos(q5)]
+        ], dtype=float)
+        R = Rz @ Ry @ Rx
         
-        # T45: Extensión de garra L5 con rotación axial de Roll (q5)
-        T45_ext = self.dh_matrix(0.0, self.L5, 0.0, 0.0)
-        T45_roll = self.rot_x_matrix(q5)
-        T45 = np.dot(T45_ext, T45_roll)
+        T05 = np.eye(4, dtype=float)
+        T05[:3, :3] = R
+        T05[:3, 3] = [x_ee, y_ee, z_ee]
         
-        T02 = np.dot(T01, T12)
-        T03 = np.dot(T02, T23)
-        T04 = np.dot(T03, T34)
-        T05 = np.dot(T04, T45)
-        
-        return {
-            'T01': T01, 'T12': T12, 'T23': T23, 'T34': T34, 'T45': T45,
-            'T02': T02, 'T03': T03, 'T04': T04, 'T05': T05
-        }
+        return {'T05': T05}
 
     def forward_kinematics(self, s1, s2, s3, s4, s5=90):
         """
@@ -86,31 +90,31 @@ class Kinematics:
         """
         q1 = math.radians(s1)
         q2 = math.radians(s2)
-        q_forearm = math.radians(s3 - 90.0)
-        q_wrist = math.radians(90.0 - s4)
-        ee_pitch_rad = q_forearm + q_wrist
         
         p0 = [0.0, 0.0, 0.0]
         p1 = [0.0, 0.0, self.L1]
         
-        # Vértice intermedio en L del hombro (para reflejar fielmente la pieza física)
-        r_bend = self.L2_a * math.cos(q2 + self.beta_L2)
-        z_bend = self.L1 + self.L2_a * math.sin(q2 + self.beta_L2)
+        # Tramo 1 del hombro: va del eje del hombro al vértice de 90° (vertical a 90°)
+        r_bend = self.L2_a * math.cos(q2)
+        z_bend = self.L1 + self.L2_a * math.sin(q2)
         p_bend = [r_bend * math.cos(q1), r_bend * math.sin(q1), z_bend]
         
-        # Codo
-        r_codo = self.L2 * math.cos(q2)
-        z_codo = self.L1 + self.L2 * math.sin(q2)
+        # Tramo 2 del hombro: va del vértice al codo (horizontal a 90°)
+        theta_sc = q2 - self.phi0
+        r_codo = self.L2 * math.cos(theta_sc)
+        z_codo = self.L1 + self.L2 * math.sin(theta_sc)
         p_codo = [r_codo * math.cos(q1), r_codo * math.sin(q1), z_codo]
         
-        # Muñeca esférica (centro concéntrico de Pitch y Roll)
-        r_wrist = r_codo + self.L3 * math.cos(q_forearm)
-        z_wrist = z_codo + self.L3 * math.sin(q_forearm)
+        # Antebrazo: Codo a Muñeca esférica (s3=0° es vertical arriba, 90° recto horizontal, 180° abajo)
+        theta_forearm = math.radians(90.0 - s3)
+        r_wrist = r_codo + self.L3 * math.cos(theta_forearm)
+        z_wrist = z_codo + self.L3 * math.sin(theta_forearm)
         p_wrist = [r_wrist * math.cos(q1), r_wrist * math.sin(q1), z_wrist]
         
         # Punta de Garra (TCP)
-        r_ee = r_wrist + self.L5 * math.cos(ee_pitch_rad)
-        z_ee = z_wrist + self.L5 * math.sin(ee_pitch_rad)
+        pitch_rad = math.radians(90.0 - s4)
+        r_ee = r_wrist + self.L5 * math.cos(pitch_rad)
+        z_ee = z_wrist + self.L5 * math.sin(pitch_rad)
         p_ee = [r_ee * math.cos(q1), r_ee * math.sin(q1), z_ee]
         
         return [p0, p1, p_bend, p_codo, p_wrist, p_ee]
@@ -119,22 +123,23 @@ class Kinematics:
         """Calcula la posición (X, Y, Z) y Pitch (grados) del efector final."""
         q1 = math.radians(s1)
         q2 = math.radians(s2)
-        q_forearm = math.radians(s3 - 90.0)
-        q_wrist = math.radians(90.0 - s4)
-        ee_pitch_rad = q_forearm + q_wrist
         
-        r_codo = self.L2 * math.cos(q2)
-        z_codo = self.L1 + self.L2 * math.sin(q2)
+        theta_sc = q2 - self.phi0
+        r_codo = self.L2 * math.cos(theta_sc)
+        z_codo = self.L1 + self.L2 * math.sin(theta_sc)
         
-        r_wrist = r_codo + self.L3 * math.cos(q_forearm)
-        z_wrist = z_codo + self.L3 * math.sin(q_forearm)
+        theta_forearm = math.radians(90.0 - s3)
+        r_wrist = r_codo + self.L3 * math.cos(theta_forearm)
+        z_wrist = z_codo + self.L3 * math.sin(theta_forearm)
         
-        r_ee = r_wrist + self.L5 * math.cos(ee_pitch_rad)
-        z_ee = z_wrist + self.L5 * math.sin(ee_pitch_rad)
+        pitch_deg = 90.0 - s4
+        pitch_rad = math.radians(pitch_deg)
+        r_ee = r_wrist + self.L5 * math.cos(pitch_rad)
+        z_ee = z_wrist + self.L5 * math.sin(pitch_rad)
         
         x_ee = r_ee * math.cos(q1)
         y_ee = r_ee * math.sin(q1)
-        return x_ee, y_ee, z_ee, math.degrees(ee_pitch_rad)
+        return x_ee, y_ee, z_ee, pitch_deg
 
     def inverse_kinematics(self, x, y, z, pitch_deg):
         """
@@ -178,19 +183,19 @@ class Kinematics:
         best_sol = None
         # Probar configuraciones: codo arriba (-1) y codo abajo (+1)
         for sign in [-1, 1]:
-            q2 = phi + sign * gamma1
+            theta_sc = phi + sign * gamma1
+            q2 = theta_sc + self.phi0
             s2 = math.degrees(q2)
             
-            r_codo = self.L2 * math.cos(q2)
-            z_codo = self.L1 + self.L2 * math.sin(q2)
+            r_codo = self.L2 * math.cos(theta_sc)
+            z_codo = self.L1 + self.L2 * math.sin(theta_sc)
             
             dr_forearm = r_wrist - r_codo
             dz_forearm = z_wrist - z_codo
-            q_forearm = math.atan2(dz_forearm, dr_forearm)
-            s3 = 90.0 + math.degrees(q_forearm)
+            theta_forearm = math.atan2(dz_forearm, dr_forearm)
+            s3 = 90.0 - math.degrees(theta_forearm)
             
-            q_wrist = pitch_rad - q_forearm
-            s4 = 90.0 - math.degrees(q_wrist)
+            s4 = 90.0 - pitch_deg
             
             if (b_min - 2 <= s1 <= b_max + 2 and
                 h_min - 2 <= s2 <= h_max + 2 and

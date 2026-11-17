@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Corregir cinematica directa inversa y postura Home para replicar exactamente foto 2 | `src/core/kinematics.py`, `config.py`, `src/ui/qt/main_window.py`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-16 |
 | Gabriel | Corregir inversion de codo y postura Home horizontal en cinematica y firmware | `src/core/kinematics.py`, `config.py`, `src/ui/qt/main_window.py`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-16 |
 | Gabriel | Crear firmware ESP32 temporal Pruebas_Brazo con direccion hombro invertida | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-16 |
 | Gabriel | Actualizar medidas reales brazo L1=60 L2_L=60x120 L3=122 L5=110 muneca Pitch-Roll y calibraciones | `src/core/kinematics.py`, `src/ui/qt/widgets/gl_viewport.py`, `src/ui/qt/main_window.py`, `config.py` | 2026-11-16 |

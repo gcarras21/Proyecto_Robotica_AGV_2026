@@ -44,7 +44,7 @@
 
 // --- INVERSIÓN DE SENTIDO FÍSICO ---
 #define DIR_INVERT_BASE    false
-#define DIR_INVERT_HOMBRO  true   // ¡Invertido para que + suba y - baje!
+#define DIR_INVERT_HOMBRO  false  // false: s2 < 90 (dir=-1, LOW) SUBE, s2 > 90 (dir=+1, HIGH) BAJA (idéntico a calibración física)
 
 // --- SERVOMOTORES ---
 #define PIN_SERVO_CODO    18  // Servo 35 kg (270°)
@@ -60,8 +60,8 @@
 // En 1x paso completo: 600 / 360 = 1.6667 pasos/grado
 float stepsPerDeg = 26.6667f;
 
-const unsigned long CRUISE_INTERVAL_US = 550; // Velocidad de crucero (~65 RPM, suave y sin vibración)
-const unsigned long START_INTERVAL_US  = 1200; // Intervalo de arranque (alto torque para vencer inercia)
+const unsigned long CRUISE_INTERVAL_US = 600;  // Velocidad de crucero (~60 RPM, suave y sin vibración)
+const unsigned long START_INTERVAL_US  = 2000; // Intervalo de arranque (alto torque para vencer inercia del brazo)
 
 // ==========================================
 // SEGUIMIENTO DE PASOS ABSOLUTOS (SIN PÉRDIDA POR STREAMING)
@@ -118,18 +118,19 @@ inline void stepOneAxis(StepperAxis &st) {
     return;
   }
 
-  // Rampa de aceleración/desaceleración suave
+  // Rampa de aceleración/desaceleración adaptable al modo de micropasos
   long absDiff = abs(diff);
   unsigned long currentInterval = CRUISE_INTERVAL_US;
+  long rampSteps = (stepsPerDeg > 5.0f) ? 120 : 15;
 
-  // Aceleración inicial desde parada
-  if (st.runStepCount < 30) {
-    float progress = (float)st.runStepCount / 30.0f;
+  // Aceleración inicial progresiva desde arranque suave
+  if (st.runStepCount < rampSteps) {
+    float progress = (float)st.runStepCount / (float)rampSteps;
     currentInterval = START_INTERVAL_US - (unsigned long)(progress * (START_INTERVAL_US - CRUISE_INTERVAL_US));
   }
-  // Desaceleración al aproximarse al destino
-  else if (absDiff < 30) {
-    float progress = (float)absDiff / 30.0f;
+  // Desaceleración suave al aproximarse al destino
+  else if (absDiff < rampSteps) {
+    float progress = (float)absDiff / (float)rampSteps;
     currentInterval = START_INTERVAL_US - (unsigned long)(progress * (START_INTERVAL_US - CRUISE_INTERVAL_US));
   }
 
@@ -144,9 +145,9 @@ inline void stepOneAxis(StepperAxis &st) {
     }
     digitalWrite(st.dirPin, dirState ? HIGH : LOW);
 
-    // Pulso de paso
+    // Pulso de paso garantizado para cualquier tipo de driver (5 us)
     digitalWrite(st.stepPin, HIGH);
-    delayMicroseconds(3);
+    delayMicroseconds(5);
     digitalWrite(st.stepPin, LOW);
 
     st.currentStep += dir;

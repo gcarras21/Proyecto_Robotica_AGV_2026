@@ -23,13 +23,13 @@ class Kinematics:
         """
         Convierte ángulos de servo/stepper calibrados a radianes trigonométricos.
         - s1 (Base): 0° = al frente (Eje +X)
-        - s2 (Hombro): 90° = Home vertical
+        - s2 (Hombro): 0° = Arriba (Subir), 90° = Home horizontal, 180° = Abajo (Bajar)
         - s3 (Codo): 0° = arriba (vertical +Z), 90° = al frente horizontal (+X), 180° = abajo (-Z)
         - s4 (Pitch): ángulo relativo respecto al antebrazo (90° = perpendicular en L, compensa inclinación)
         - s5 (Roll): 0° = izquierda, 90° = centro, 180° = derecha
         """
         q1 = math.radians(s1)
-        q2 = math.radians(s2)
+        q2 = math.radians(180.0 - s2)
         theta_forearm = math.radians(90.0 - s3)
         theta_pitch = theta_forearm - math.radians(s4)
         q5 = math.radians(s5 - 90.0)
@@ -89,7 +89,7 @@ class Kinematics:
         Retorna 6 puntos: [Base, Hombro, Vértice L (90°), Codo, Muñeca esférica, Punta Garra (TCP)]
         """
         q1 = math.radians(s1)
-        q2 = math.radians(s2)
+        q2 = math.radians(180.0 - s2)
         
         p0 = [0.0, 0.0, 0.0]
         p1 = [0.0, 0.0, self.L1]
@@ -122,7 +122,7 @@ class Kinematics:
     def get_ee_pose(self, s1, s2, s3, s4, s5=90):
         """Calcula la posición (X, Y, Z) y Pitch (grados) del efector final."""
         q1 = math.radians(s1)
-        q2 = math.radians(s2)
+        q2 = math.radians(180.0 - s2)
         
         theta_sc = q2 - self.phi0
         r_codo = self.L2 * math.cos(theta_sc)
@@ -185,7 +185,7 @@ class Kinematics:
         for sign in [-1, 1]:
             theta_sc = phi + sign * gamma1
             q2 = theta_sc + self.phi0
-            s2 = math.degrees(q2)
+            s2 = 180.0 - math.degrees(q2)
             
             r_codo = self.L2 * math.cos(theta_sc)
             z_codo = self.L1 + self.L2 * math.sin(theta_sc)

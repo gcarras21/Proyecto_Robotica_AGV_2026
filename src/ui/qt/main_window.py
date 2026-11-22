@@ -78,6 +78,12 @@ class IndustrialPendantWindow(QMainWindow):
         # Estados de conexión y seguridad
         self.is_hardware_connected = False
         self.arm_authorized = True
+        self.steppers_energized = True
+
+        # Timer para lectura periódica de telemetría serial (10 Hz)
+        self.telemetry_timer = QTimer(self)
+        self.telemetry_timer.timeout.connect(self.poll_serial_telemetry)
+        self.telemetry_timer.start(100)
 
         # =====================================================================
         # 2. WORKER MULTIHILO DE MANDOS XBOX (60 HZ DEDICADO)
@@ -305,6 +311,48 @@ class IndustrialPendantWindow(QMainWindow):
         btn_j_gripper.clicked.connect(self.toggle_gripper)
         h_j_actions.addWidget(btn_j_gripper)
         l_joints.addLayout(h_j_actions)
+
+        # -------------------------------------------------------------
+        # Tarjeta: Configuración de Home y Sensor AS5600
+        # -------------------------------------------------------------
+        card_calib = QGroupBox("⚙️ CALIBRACIÓN HOME (AS5600)")
+        l_calib = QVBoxLayout(card_calib)
+        l_calib.setSpacing(6)
+
+        # Telemetría del Sensor en Vivo
+        self.lbl_as5600_status = QLabel("Sensor Hombro: --.-° | Imán: Buscando...")
+        self.lbl_as5600_status.setStyleSheet("font-family: monospace; font-size: 11px; color: #00E5FF; font-weight: bold;")
+        l_calib.addWidget(self.lbl_as5600_status)
+
+        # Botón para Energizar / Desenergizar Steppers (mover con la mano)
+        self.btn_stepper_power = QPushButton("⚡ Desenergizar (Mover con la mano)")
+        self.btn_stepper_power.setObjectName("btn_chip")
+        self.btn_stepper_power.clicked.connect(self.toggle_steppers_power)
+        l_calib.addWidget(self.btn_stepper_power)
+
+        # Botones de Ajuste Fino (+1°, -1°, +10°, -10°)
+        lbl_jog = QLabel("Ajuste de precisión de Hombro:")
+        lbl_jog.setStyleSheet("font-size: 10px; color: #9E9E9E;")
+        l_calib.addWidget(lbl_jog)
+
+        h_jog = QHBoxLayout()
+        h_jog.setSpacing(4)
+        btn_m10 = QPushButton("<< -10°"); btn_m10.clicked.connect(lambda: self.jog_hombro_deg(-10.0))
+        btn_m1  = QPushButton("< -1°");   btn_m1.clicked.connect(lambda: self.jog_hombro_deg(-1.0))
+        btn_p1  = QPushButton("+1° >");   btn_p1.clicked.connect(lambda: self.jog_hombro_deg(1.0))
+        btn_p10 = QPushButton("+10° >>"); btn_p10.clicked.connect(lambda: self.jog_hombro_deg(10.0))
+        for b in [btn_m10, btn_m1, btn_p1, btn_p10]:
+            b.setStyleSheet("padding: 3px 6px; font-size: 10px;")
+            h_jog.addWidget(b)
+        l_calib.addLayout(h_jog)
+
+        # Botón Principal: Fijar Posición Actual como Home (90°)
+        btn_set_home = QPushButton("🎯 Fijar Posición Actual como Home (90°)")
+        btn_set_home.setStyleSheet("background-color: #00E676; color: #0F111A; font-weight: bold; padding: 6px; border-radius: 4px;")
+        btn_set_home.clicked.connect(self.set_current_as_home)
+        l_calib.addWidget(btn_set_home)
+
+        l_joints.addWidget(card_calib)
 
         l_joints.addStretch()
         side_tabs.addTab(tab_joints, "🎛️ Articulaciones")
@@ -1115,6 +1163,64 @@ class IndustrialPendantWindow(QMainWindow):
         hw_val = self.angle_to_hardware_pwm(motor_id, angle)
         if self.is_hardware_connected and self.serial_manager:
             self.serial_manager.send_command(motor_id, hw_val)
+
+    def toggle_steppers_power(self):
+        """Alterna la energización de los motores a pasos para mover el brazo con la mano."""
+        self.steppers_energized = not self.steppers_energized
+        if self.is_hardware_connected and self.serial_manager:
+            cmd = "STEP_EN:1\n" if self.steppers_energized else "STEP_EN:0\n"
+            self.serial_manager.send_raw(cmd)
+        if self.steppers_energized:
+            self.btn_stepper_power.setText("⚡ Desenergizar (Mover con la mano)")
+            self.btn_stepper_power.setStyleSheet("")
+        else:
+            self.btn_stepper_power.setText("⚡ Energizar Motores (Fijar)")
+            self.btn_stepper_power.setStyleSheet("background-color: #FFB300; color: #0F111A; font-weight: bold;")
+
+    def jog_hombro_deg(self, delta):
+        """Ajuste de precisión en grados para el Hombro."""
+        new_val = max(0, min(180, self.servos['H'] + int(delta)))
+        self.servos['H'] = new_val
+        self.joint_sliders['H'].blockSignals(True)
+        self.joint_sliders['H'].setValue(new_val)
+        self.joint_sliders['H'].blockSignals(False)
+        if 'H' in self.joint_labels:
+            self.joint_labels['H'].setText(f"{new_val}°")
+        if self.is_hardware_connected and self.serial_manager:
+            self.serial_manager.send_raw(f"JOG_DEG:H:{delta:.1f}\n")
+        self.update_robot_state()
+
+    def set_current_as_home(self):
+        """Fija la postura física actual del AS5600 como 90.0° y la guarda permanentemente en la flash del ESP32."""
+        if self.is_hardware_connected and self.serial_manager:
+            self.serial_manager.send_raw("SET_HOME\n")
+        self.servos['H'] = 90
+        self.joint_sliders['H'].blockSignals(True)
+        self.joint_sliders['H'].setValue(90)
+        self.joint_sliders['H'].blockSignals(False)
+        if 'H' in self.joint_labels:
+            self.joint_labels['H'].setText("90°")
+        self.update_robot_state()
+        QMessageBox.information(self, "Home Guardado", "¡La posición física actual del hombro ha sido fijada como 90° Home y guardada permanentemente en la memoria flash (NVS) del ESP32!")
+
+    def poll_serial_telemetry(self):
+        """Lee líneas de telemetría periódicas del ESP32 sin bloquear."""
+        if self.is_hardware_connected and self.serial_manager:
+            lines = self.serial_manager.read_incoming_lines()
+            for line in lines:
+                if line.startswith("TEL:H:"):
+                    # Formato: TEL:H:<calibDeg>:T:<targetDeg>:M:<magStatus>
+                    try:
+                        parts = line.split(":")
+                        calib_deg = float(parts[2])
+                        mag_status = int(parts[6])
+                        mag_str = "OK" if mag_status == 1 else ("DÉBIL" if mag_status == 2 else "SIN IMÁN")
+                        color = "#22C55E" if mag_status == 1 else ("#FFB300" if mag_status == 2 else "#FF5252")
+                        if hasattr(self, 'lbl_as5600_status'):
+                            self.lbl_as5600_status.setText(f"Hombro Real: {calib_deg:.1f}° | Imán: {mag_str}")
+                            self.lbl_as5600_status.setStyleSheet(f"font-family: monospace; font-size: 11px; color: {color}; font-weight: bold;")
+                    except Exception:
+                        pass
 
     # =========================================================================
     # VISIÓN ARTIFICIAL Y PICK & PLACE

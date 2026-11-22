@@ -58,6 +58,32 @@ class SerialManager:
             print(f"[-] No hay conexión con Arduino. Comando {motor_id}:{angle} descartado.")
             return False
 
+    def send_raw(self, cmd_str):
+        """Envía un comando de texto plano directo (ej. 'SET_HOME\n', 'STEP_EN:0\n')."""
+        if self.arduino and self.arduino.is_open:
+            try:
+                if not cmd_str.endswith('\n'):
+                    cmd_str += '\n'
+                self.arduino.write(cmd_str.encode('utf-8'))
+                return True
+            except Exception as e:
+                print(f"[-] Error al enviar comando raw '{cmd_str.strip()}': {e}")
+                return False
+        return False
+
+    def read_incoming_lines(self):
+        """Lee todas las líneas de telemetría o respuesta disponibles sin bloquear."""
+        lines = []
+        if self.arduino and self.arduino.is_open:
+            try:
+                while self.arduino.in_waiting > 0:
+                    line = self.arduino.readline().decode('utf-8', errors='ignore').strip()
+                    if line:
+                        lines.append(line)
+            except Exception:
+                pass
+        return lines
+
     def close(self):
         if self.arduino and self.arduino.is_open:
             self.arduino.close()

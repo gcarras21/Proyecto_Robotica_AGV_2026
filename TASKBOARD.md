@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Calibracion Home persistente NVS con panel UI y filtrado antivibracion AS5600 | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino`, `src/ui/qt/main_window.py` | 2026-11-21 |
 | Gabriel | Integrar sensor AS5600 en hombro para control de lazo cerrado | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-21 |
 | Gabriel | Tema visual naranja aesthetic en suite PyQt6 | `src/ui/qt/styles/tokyo_night.py`, `src/ui/qt/main_window.py`, `src/ui/qt/widgets/arena_2d_widget.py`, `src/ui/qt/widgets/gl_viewport.py` | 2026-11-16 |
 | Gabriel | Alinear convencion angular de hombro en cinematica y firmware con calibracion real | `src/core/kinematics.py`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-16 |

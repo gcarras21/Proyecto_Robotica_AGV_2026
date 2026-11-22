@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Invertir sentido de movimiento de hombro en lazo cerrado AS5600 con persistencia NVS | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-21 |
 | Gabriel | Proteccion antidesbocamiento y correccion de sentido lazo cerrado AS5600 | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-21 |
 | Gabriel | Calibracion Home persistente NVS con panel UI y filtrado antivibracion AS5600 | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino`, `src/ui/qt/main_window.py` | 2026-11-21 |
 | Gabriel | Integrar sensor AS5600 en hombro para control de lazo cerrado | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-21 |

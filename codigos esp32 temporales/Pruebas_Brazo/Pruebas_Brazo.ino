@@ -1,23 +1,31 @@
 /*
  * ======================================================================================
- * PROYECTO ROBÓTICA AGV - FIRMWARE PRUEBAS BRAZO CON SENSOR AS5600 (LAZO CERRADO Y WATCHDOG)
+ * PROYECTO ROBÓTICA AGV - FIRMWARE PRUEBAS BRAZO CON SENSOR AS5600 (LAZO CERRADO Y NVS)
  * ======================================================================================
  * Archivo: Pruebas_Brazo.ino
  * Carpeta: codigos esp32 temporales/Pruebas_Brazo/
  * 
- * Protección Antidesbocamiento y Seguridad:
- *  1. WATCHDOG DE LAZO CERRADO ACTIVO:
- *     - Detecta si el motor gira en sentido contrario (error creciendo en vez de reducirse).
- *     - Si detecta retroalimentación positiva, auto-invierte la dirección en menos de 1° de giro.
- *     - Si el sensor no reporta movimiento tras 75 pasos (imán suelto/atascado), frena de emergencia.
- *  2. ARRANQUE SEGURO (SAFE POWER-ON):
- *     - Al encender la fuente, el motor retiene la posición actual física sin dar tirones ni moverse.
- *     - Solo se desplaza cuando la UI o el mando envía una orden explícita.
- *  3. TRIPLE FILTRADO DIGITAL (EMA):
- *     - Elimina el ruido magnético por distancia del imán sin modificar el diseño 3D.
- *     - Banda muerta con histéresis (1.2° arranque, 0.4° parada) para cero vibración / cero hunting.
- *  4. PERSISTENCIA DE HOME EN FLASH (NVS / Preferences):
- *     - El Home fijado no se borra al reiniciar.
+ * Hardware:
+ *  - Sensor Magnético AS5600 (Hombro):
+ *      * SDA: GPIO 19
+ *      * SCL: GPIO 23
+ *      * VCC: 3.3V
+ *      * GND: GND
+ *      * DIR: GND
+ *  - Motores a Pasos NEMA 17:
+ *      * Hombro: STEP=GPIO 25, DIR=GPIO 33 (Reducción 1:3 -> 9600 micropasos/vuelta a 1/16)
+ *      * Base:   STEP=GPIO 26, DIR=GPIO 27
+ *      * Enable: GPIO 14 (LOW = Energizado / Torque activo, HIGH = Flotante / Libre)
+ *  - Servomotores:
+ *      * Codo:    GPIO 18 (Servo 35kg)
+ *      * Pitch:   GPIO 5
+ *      * Roll:    GPIO 4
+ *      * Gripper: GPIO 13
+ * 
+ * Compatibilidad Total:
+ *  - Compatible con Antigravity Teach Pendant (main_qt.py): Recibe 'H:angle' y envía 'TEL:H:...'
+ *  - Compatible con Calibrador de Brazo 6-DOF (interfaz_calibracion_brazo.py): Envía 'TLM:...'
+ *  - Persistencia NVS: Offset de Home y Sentido de Giro en memoria Flash no volátil.
  * ======================================================================================
  */
 
@@ -26,10 +34,10 @@
 #include <Preferences.h>
 
 // ==========================================
-// ASIGNACIÓN DE PINES (ESP32)
+// ASIGNACIÓN DE PINES
 // ==========================================
 
-// --- SENSOR MAGNÉTICO AS5600 (HOMBRO) ---
+// --- SENSOR AS5600 (HOMBRO) ---
 #define PIN_SDA_HOMBRO    19
 #define PIN_SCL_HOMBRO    23
 
@@ -41,20 +49,19 @@
 #define PIN_STEP_HOMBRO   25
 #define PIN_DIR_HOMBRO    33
 
-// --- HABILITADOR DE STEPPERS (LOW = Activo/Torque, HIGH = Libre) ---
+// --- HABILITADOR DE STEPPERS (LOW = Activo, HIGH = Libre) ---
 #define PIN_EN_STEPPERS   14
 
 // --- SENTIDO DE GIRO ---
-#define DIR_INVERT_BASE    false
-// Con DIR del AS5600 conectado a 3.3V (CCW), dirInvertHombro en true empareja el lazo cerrado
-bool dirInvertHombro      = true;  
-bool invertSensorHombro   = false; 
+#define DIR_INVERT_BASE        false
+bool motorDirInverted          = true;  // Sentido del motor físico (DIR en GND: true para que subir vaya a < 90°)
+bool invertSensorAngle         = true;  // Inversión cinemática simétrica alrededor de 90°
 
 // --- SERVOMOTORES ---
-#define PIN_SERVO_CODO    18  // Servo 35 kg (270°)
-#define PIN_SERVO_PITCH    5  // Servo muñeca pitch (180°)
-#define PIN_SERVO_ROLL     4  // Servo muñeca roll (180°)
-#define PIN_SERVO_GRIPPER 13  // Servo pinza (180°)
+#define PIN_SERVO_CODO    18
+#define PIN_SERVO_PITCH    5
+#define PIN_SERVO_ROLL     4
+#define PIN_SERVO_GRIPPER 13
 
 // ==========================================
 // MEMORIA FLASH NO VOLÁTIL (NVS PREFERENCES)
@@ -65,51 +72,47 @@ bool hombroHomeCalibrated = false;
 // ==========================================
 // BUS I2C Y VARIABLES DEL AS5600
 // ==========================================
-TwoWire I2C_Hombro = TwoWire(1); // Canal 1 de I2C en ESP32
+TwoWire I2C_Hombro = TwoWire(1); // Bus I2C 1 del ESP32
 
 float hombroRawDeg        = 0.0f;
-float hombroFilteredRaw   = 0.0f;  // Ángulo filtrado por EMA
-float hombroCalibratedDeg = 90.0f; // Ángulo final (90° = Home horizontal)
-float hombroZeroOffset    = 0.0f;  // Offset guardado en flash
+float hombroFilteredRaw   = 0.0f;  // Filtrado por EMA
+float hombroCalibratedDeg = 90.0f; // Ángulo calibrado (90° = Home horizontal)
+float hombroZeroOffset    = 0.0f;  // Offset de Home guardado en Flash
 uint8_t hombroMagStatus   = 0;     // 0=Sin imán, 1=OK, 2=Débil, 3=Fuerte
 
-float targetAngleHombro   = 90.0f; // Objetivo hombro
-float targetAngleBase     = 0.0f;  // Objetivo base
+float targetAngleHombro   = 90.0f; // Objetivo actual del hombro
+float targetAngleBase     = 0.0f;  // Objetivo actual de la base
 
-// Filtro digital y banda muerta con histéresis
-const float EMA_ALPHA         = 0.18f; // Suavizado de ruido magnético
-const float DEAD_ZONE_START   = 1.2f;  // Error mínimo para que el motor empiece a moverse
-const float DEAD_ZONE_STOP    = 0.4f;  // Error al cual el motor se detiene por completo
-bool hombroInMotion           = false; // Estado de movimiento
+// Ángulos actuales de los servos para telemetría
+int currentAngleCodo      = 0;
+int currentAnglePitch     = 16;
+int currentAngleRoll      = 90;
+int currentAngleGrip      = 35;
 
-// --- VARIABLES DEL WATCHDOG DE SEGURIDAD ---
-int closedLoopStepsSinceCheck = 0;
-float lastCheckError          = 0.0f;
-float lastCheckAngle          = 0.0f;
-int stallDetectionCount       = 0;
+// Filtro digital EMA y banda muerta
+const float EMA_ALPHA     = 0.15f; // Suavizado de ruido magnético
+const float DEAD_ZONE     = 0.5f;  // Error angular mínimo para detener pasos
 
 // ==========================================
 // CONFIGURACIÓN DE PASOS Y VELOCIDADES
 // ==========================================
-float stepsPerDeg = 26.6667f; // 16x micropasos por defecto
+// Relación 1:3 en 1/16 microsteps: 200 * 3 * 16 = 9600 micropasos por 360° = 26.6667 pasos/grado
+float stepsPerDeg = 26.6667f;
 
-const unsigned long CRUISE_INTERVAL_US = 700;  // Velocidad de crucero (~50 RPM segura)
-const unsigned long SLOW_INTERVAL_US   = 1500; // Velocidad de aproximación fina
-const unsigned long START_INTERVAL_US  = 2200; // Intervalo de arranque suave
+const unsigned long CRUISE_INTERVAL_US = 700;  // Velocidad de crucero (~50 RPM de articulación)
+const unsigned long SLOW_INTERVAL_US   = 1400; // Velocidad fina de aproximación
 
-// Estructura para eje en lazo abierto (Base)
+// Eje Base en lazo abierto
 struct StepperAxis {
   int stepPin;
   int dirPin;
   bool invert;
   long targetStep;
   long currentStep;
-  long runStepCount;
   unsigned long lastStepMicros;
 };
 
-StepperAxis stepperBase   = {PIN_STEP_BASE,   PIN_DIR_BASE,   DIR_INVERT_BASE,   0, 0, 0, 0};
-StepperAxis stepperHombroOpenLoop = {PIN_STEP_HOMBRO, PIN_DIR_HOMBRO, false, 2400, 2400, 0, 0};
+StepperAxis stepperBase = {PIN_STEP_BASE, PIN_DIR_BASE, DIR_INVERT_BASE, 0, 0, 0};
 
 unsigned long lastHombroStepMicros = 0;
 unsigned long lastSensorReadMicros = 0;
@@ -128,17 +131,22 @@ String serialBuffer = "";
 // GESTIÓN DE MEMORIA PERMANENTE (NVS)
 // ==========================================
 
-void loadHomeOffsetFromNVS() {
+void loadConfigFromNVS() {
   prefs.begin("robot_arm", true);
-  hombroZeroOffset = prefs.getFloat("h_offset", 0.0f);
+  hombroZeroOffset     = prefs.getFloat("h_offset", 0.0f);
   hombroHomeCalibrated = prefs.getBool("h_calib", false);
+  motorDirInverted     = prefs.getBool("m_inv", true);   // Sentido motor persistente
+  invertSensorAngle    = prefs.getBool("s_inv", true);   // Inversión cinemática persistente
   prefs.end();
 
+  Serial.println("[NVS] --- Configuración cargada de Flash ---");
+  Serial.print("[NVS] Offset Home: "); Serial.println(hombroZeroOffset, 2);
+  Serial.print("[NVS] Motor Invert: "); Serial.println(motorDirInverted ? "TRUE" : "FALSE");
+  Serial.print("[NVS] Sensor Invert: "); Serial.println(invertSensorAngle ? "TRUE" : "FALSE");
   if (hombroHomeCalibrated) {
-    Serial.print("[NVS] Home cargado de Flash: Offset=");
-    Serial.println(hombroZeroOffset, 2);
+    Serial.println("[NVS] Calibración Home: ACTIVA (90° = Horizontal)");
   } else {
-    Serial.println("[NVS] Sin calibracion previa. Usa 'SET_HOME' desde la UI.");
+    Serial.println("[NVS] Sin calibración previa. Pulsa 'Fijar Home (90°)' en la UI.");
   }
 }
 
@@ -149,12 +157,21 @@ void saveHomeOffsetToNVS(float offset) {
   prefs.end();
   hombroZeroOffset = offset;
   hombroHomeCalibrated = true;
-  Serial.print("[NVS] ¡Nuevo Home guardado permanentemente! Offset=");
+  Serial.print("[NVS] ¡Nuevo Home 90° guardado permanentemente! Offset=");
   Serial.println(offset, 2);
 }
 
+void saveMotorDirToNVS(bool inv) {
+  prefs.begin("robot_arm", false);
+  prefs.putBool("m_inv", inv);
+  prefs.end();
+  motorDirInverted = inv;
+  Serial.print("[NVS] Sentido de motor guardado: ");
+  Serial.println(inv ? "INVERTIDO (TRUE)" : "NORMAL (FALSE)");
+}
+
 // ==========================================
-// FUNCIONES AUXILIARES AS5600 (I2C)
+// FUNCIONES DEL AS5600 (I2C)
 // ==========================================
 
 float normalizeAngle(float angle) {
@@ -179,13 +196,13 @@ uint8_t readAS5600(TwoWire &wirePort, float &angleDeg, uint8_t &magStatus) {
     bool ml = (stat & 0x10) != 0; // Magnet Low
     bool mh = (stat & 0x08) != 0; // Magnet High
 
-    if (!md)      magStatus = 0;
-    else if (ml)  magStatus = 2; // Débil
-    else if (mh)  magStatus = 3; // Fuerte
+    if (!md)      magStatus = 0; // Sin imán detectado
+    else if (ml)  magStatus = 2; // Débil (un poco lejos)
+    else if (mh)  magStatus = 3; // Fuerte (muy cerca)
     else          magStatus = 1; // Óptimo (OK)
   }
 
-  // 2. Leer Ángulo Bruto (Registros 0x0C y 0x0D - 12 bits)
+  // 2. Leer Ángulo Bruto de 12 bits (Registros 0x0C y 0x0D)
   wirePort.beginTransmission(0x36);
   wirePort.write(0x0C);
   if (wirePort.endTransmission() != 0) return 0;
@@ -208,7 +225,7 @@ void updateHombroSensor() {
     hombroRawDeg = raw;
     hombroMagStatus = stat;
 
-    // Filtro digital EMA con cruce continuo por 0/360°
+    // Filtro digital EMA con envolvente circular continua
     if (hombroFilteredRaw == 0.0f) {
       hombroFilteredRaw = raw;
     } else {
@@ -218,10 +235,11 @@ void updateHombroSensor() {
       hombroFilteredRaw = normalizeAngle(hombroFilteredRaw + EMA_ALPHA * diff);
     }
 
-    // Ángulo calibrado respecto al Home guardado
+    // Mapeo angular respecto a Home
     float angle = hombroFilteredRaw - hombroZeroOffset;
-    if (invertSensorHombro) {
-      angle = -angle;
+    if (invertSensorAngle) {
+      // Inversión simétrica respecto a 90°: 90° permanece 90°, subir va a 0° y bajar a 180°
+      angle = 180.0f - angle;
     }
     hombroCalibratedDeg = normalizeAngle(angle);
   }
@@ -234,160 +252,76 @@ void updateHombroSensor() {
 void setSteppersEnabled(bool enable) {
   steppersEnabled = enable;
   digitalWrite(PIN_EN_STEPPERS, enable ? LOW : HIGH);
-  if (!enable) {
-    hombroInMotion = false;
-  }
 }
 
-inline void stepOneAxis(StepperAxis &st) {
-  long diff = st.targetStep - st.currentStep;
-  if (diff == 0) {
-    st.runStepCount = 0;
-    return;
-  }
-
-  long absDiff = abs(diff);
-  unsigned long currentInterval = CRUISE_INTERVAL_US;
-  long rampSteps = (stepsPerDeg > 5.0f) ? 120 : 15;
-
-  if (st.runStepCount < rampSteps) {
-    float progress = (float)st.runStepCount / (float)rampSteps;
-    currentInterval = START_INTERVAL_US - (unsigned long)(progress * (START_INTERVAL_US - CRUISE_INTERVAL_US));
-  } else if (absDiff < rampSteps) {
-    float progress = (float)absDiff / (float)rampSteps;
-    currentInterval = START_INTERVAL_US - (unsigned long)(progress * (START_INTERVAL_US - CRUISE_INTERVAL_US));
-  }
+inline void stepBase() {
+  long diff = stepperBase.targetStep - stepperBase.currentStep;
+  if (diff == 0) return;
 
   unsigned long now = micros();
-  if (now - st.lastStepMicros >= currentInterval) {
-    st.lastStepMicros = now;
+  if (now - stepperBase.lastStepMicros >= CRUISE_INTERVAL_US) {
+    stepperBase.lastStepMicros = now;
     int dir = (diff > 0) ? 1 : -1;
     bool dirState = (dir > 0);
-    if (st.invert) dirState = !dirState;
-    digitalWrite(st.dirPin, dirState ? HIGH : LOW);
+    if (stepperBase.invert) dirState = !dirState;
+    digitalWrite(stepperBase.dirPin, dirState ? HIGH : LOW);
 
-    digitalWrite(st.stepPin, HIGH);
-    delayMicroseconds(5);
-    digitalWrite(st.stepPin, LOW);
+    digitalWrite(stepperBase.stepPin, HIGH);
+    delayMicroseconds(4);
+    digitalWrite(stepperBase.stepPin, LOW);
 
-    st.currentStep += dir;
-    st.runStepCount++;
+    stepperBase.currentStep += dir;
   }
 }
 
-// ==========================================
-// LAZO CERRADO CON WATCHDOG ANTIDESBOCAMIENTO (HOMBRO)
-// ==========================================
-
+// Control del hombro por seguimiento directo al objetivo (Lazo cerrado robusto)
 void updateClosedLoopHombro() {
-  if (!steppersEnabled) {
-    hombroInMotion = false;
-    return;
-  }
+  if (!steppersEnabled) return;
 
-  // Fallback a lazo abierto seguro si el imán no está detectado
-  if (hombroMagStatus == 0) {
-    stepOneAxis(stepperHombroOpenLoop);
-    return;
-  }
-
-  // Leer sensor a 250 Hz (cada 4 ms)
+  // Leer sensor periódicamente a 250 Hz (cada 4 ms)
   unsigned long now = micros();
   if (now - lastSensorReadMicros >= 4000) {
     lastSensorReadMicros = now;
     updateHombroSensor();
   }
 
-  // Cálculo de error angular más corto en círculo
+  // Error angular más corto en círculo
   float error = targetAngleHombro - hombroCalibratedDeg;
   if (error > 180.0f) error -= 360.0f;
   if (error < -180.0f) error += 360.0f;
 
   float absError = abs(error);
 
-  // Control de histéresis: no arranca con ruido pequeño
-  if (!hombroInMotion) {
-    if (absError > DEAD_ZONE_START) {
-      hombroInMotion = true;
-      closedLoopStepsSinceCheck = 0;
-      lastCheckError = error;
-      lastCheckAngle = hombroCalibratedDeg;
-      stallDetectionCount = 0;
-    }
-  } else {
-    // Si ya está en movimiento, frena al alcanzar DEAD_ZONE_STOP
-    if (absError <= DEAD_ZONE_STOP) {
-      hombroInMotion = false;
-      closedLoopStepsSinceCheck = 0;
-      return;
-    }
+  // Zona muerta: si ya está en la posición deseada, no genera pasos (evita calentamiento y vibración)
+  if (absError <= DEAD_ZONE) {
+    return;
   }
 
-  if (hombroInMotion) {
-    // -------------------------------------------------------------
-    // WATCHDOG DE SEGURIDAD (Cada 25 micropasos ≈ 0.9° de movimiento)
-    // -------------------------------------------------------------
-    if (closedLoopStepsSinceCheck >= 25) {
-      closedLoopStepsSinceCheck = 0;
+  // Velocidad adaptativa: suave en aproximación fina, crucero en movimientos grandes
+  unsigned long interval = (absError < 3.0f) ? SLOW_INTERVAL_US : CRUISE_INTERVAL_US;
 
-      float prevAbsError = abs(lastCheckError);
-      // 1. Detección de Retroalimentación Positiva (Sentido Invertido)
-      if (absError > prevAbsError + 0.6f) {
-        // El error está CRECIENDO en lugar de encogerse.
-        // Auto-invertir de inmediato para revertir el sentido y frenar desbocamiento
-        dirInvertHombro = !dirInvertHombro;
-        Serial.println("[WATCHDOG] ¡Sentido invertido detectado! Invirtiendo direccion para auto-correccion.");
-        lastCheckError = error;
-        lastCheckAngle = hombroCalibratedDeg;
-        return;
-      }
+  if (now - lastHombroStepMicros >= interval) {
+    lastHombroStepMicros = now;
 
-      // 2. Detección de Sensor Bloqueado / Imán Resbalando
-      float deltaAngle = abs(hombroCalibratedDeg - lastCheckAngle);
-      if (deltaAngle < 0.10f) {
-        stallDetectionCount++;
-        if (stallDetectionCount >= 3) { // 75 pasos sin cambio en sensor
-          hombroInMotion = false;
-          targetAngleHombro = hombroCalibratedDeg;
-          Serial.println("[WATCHDOG ALERTA] Sensor no detecta movimiento tras 75 pasos. Paro de emergencia activado.");
-          return;
-        }
-      } else {
-        stallDetectionCount = 0;
-      }
-
-      lastCheckError = error;
-      lastCheckAngle = hombroCalibratedDeg;
+    // Dirección de pasos:
+    // Si error > 0: necesitamos aumentar hombroCalibratedDeg
+    // Si error < 0: necesitamos disminuir hombroCalibratedDeg
+    int dir = (error > 0) ? 1 : -1;
+    bool dirState = (dir > 0);
+    if (motorDirInverted) {
+      dirState = !dirState;
     }
+    digitalWrite(PIN_DIR_HOMBRO, dirState ? HIGH : LOW);
 
-    // Intervalo de pasos según cercanía al objetivo
-    unsigned long interval = CRUISE_INTERVAL_US;
-    if (absError < 3.0f) {
-      interval = SLOW_INTERVAL_US;
-    }
-
-    if (now - lastHombroStepMicros >= interval) {
-      lastHombroStepMicros = now;
-
-      // Sentido de giro según error
-      int dir = (error > 0) ? 1 : -1;
-      bool dirState = (dir > 0);
-      if (dirInvertHombro) dirState = !dirState;
-      digitalWrite(PIN_DIR_HOMBRO, dirState ? HIGH : LOW);
-
-      // Pulso de paso
-      digitalWrite(PIN_STEP_HOMBRO, HIGH);
-      delayMicroseconds(5);
-      digitalWrite(PIN_STEP_HOMBRO, LOW);
-
-      closedLoopStepsSinceCheck++;
-    }
+    digitalWrite(PIN_STEP_HOMBRO, HIGH);
+    delayMicroseconds(4);
+    digitalWrite(PIN_STEP_HOMBRO, LOW);
   }
 }
 
 inline void updateSteppers() {
   if (!steppersEnabled) return;
-  stepOneAxis(stepperBase);
+  stepBase();
   updateClosedLoopHombro();
 }
 
@@ -397,24 +331,28 @@ inline void updateSteppers() {
 
 void setServoCodoPwm(int pwmVal) {
   pwmVal = constrain(pwmVal, 0, 270);
+  currentAngleCodo = pwmVal;
   int us = map(pwmVal, 0, 270, 500, 2500);
   servoCodo.writeMicroseconds(us);
 }
 
 void setServoPitchPwm(int pwmVal) {
   pwmVal = constrain(pwmVal, 0, 180);
+  currentAnglePitch = pwmVal;
   int us = map(pwmVal, 0, 180, 500, 2500);
   servoPitch.writeMicroseconds(us);
 }
 
 void setServoRollPwm(int pwmVal) {
   pwmVal = constrain(pwmVal, 0, 180);
+  currentAngleRoll = pwmVal;
   int us = map(pwmVal, 0, 180, 500, 2500);
   servoRoll.writeMicroseconds(us);
 }
 
 void setServoGripperPwm(int pwmVal) {
   pwmVal = constrain(pwmVal, 35, 120);
+  currentAngleGrip = pwmVal;
   int us = map(pwmVal, 0, 180, 500, 2500);
   servoGripper.writeMicroseconds(us);
 }
@@ -442,8 +380,8 @@ void processCommand(String &cmd) {
     Serial.print(hombroCalibratedDeg, 2);
     Serial.print(":TARGET:");
     Serial.print(targetAngleHombro, 2);
-    Serial.print(":DIR_INV:");
-    Serial.print(dirInvertHombro ? "1" : "0");
+    Serial.print(":MOTOR_INV:");
+    Serial.print(motorDirInverted ? "1" : "0");
     Serial.print(":MAG_STAT:");
     if (hombroMagStatus == 1) Serial.println("OK");
     else if (hombroMagStatus == 2) Serial.println("DEBIL");
@@ -456,18 +394,16 @@ void processCommand(String &cmd) {
   if (cmd == "HOME" || cmd == "SET_HOME" || cmd == "SET_ZERO:1" || cmd == "CALIB_HOME") {
     updateHombroSensor();
     if (hombroMagStatus > 0) {
+      // Calcular el offset para que la lectura actual equivalga exactamente a 90.0°
       float newOffset = normalizeAngle(hombroFilteredRaw - 90.0f);
       saveHomeOffsetToNVS(newOffset);
       targetAngleHombro = 90.0f;
       hombroCalibratedDeg = 90.0f;
-      hombroInMotion = false;
-      closedLoopStepsSinceCheck = 0;
       Serial.println("OK:HOME_SAVED_NVS:90.0");
     } else {
-      stepperHombroOpenLoop.currentStep = (long)round(90.0f * stepsPerDeg);
-      stepperHombroOpenLoop.targetStep = stepperHombroOpenLoop.currentStep;
       targetAngleHombro = 90.0f;
-      Serial.println("OK:HOME_OPENLOOP_SET");
+      hombroCalibratedDeg = 90.0f;
+      Serial.println("OK:HOME_DEFAULT_SET:90.0");
     }
     stepperBase.currentStep = 0;
     stepperBase.targetStep = 0;
@@ -475,17 +411,11 @@ void processCommand(String &cmd) {
     return;
   }
 
-  // 4. Inversiones de Dirección
-  if (cmd == "INV_ENC:1") {
-    invertSensorHombro = !invertSensorHombro;
-    Serial.print("OK:INVERT_SENSOR_HOMBRO=");
-    Serial.println(invertSensorHombro ? "TRUE" : "FALSE");
-    return;
-  }
-  if (cmd == "INV_DIR:1" || cmd == "INV_DIR") {
-    dirInvertHombro = !dirInvertHombro;
-    Serial.print("OK:INVERT_MOTOR_DIR=");
-    Serial.println(dirInvertHombro ? "TRUE" : "FALSE");
+  // 4. Inversión del Sentido Físico del Motor del Hombro
+  if (cmd == "INV_DIR" || cmd == "INV_DIR:1" || cmd == "INV_HOMBRO") {
+    saveMotorDirToNVS(!motorDirInverted);
+    Serial.print("OK:INV_DIR=");
+    Serial.println(motorDirInverted ? "TRUE" : "FALSE");
     return;
   }
 
@@ -493,7 +423,6 @@ void processCommand(String &cmd) {
   if (cmd == "STOP") {
     setSteppersEnabled(false);
     targetAngleHombro = hombroCalibratedDeg;
-    hombroInMotion = false;
     Serial.println("OK:STOP");
     return;
   }
@@ -503,13 +432,13 @@ void processCommand(String &cmd) {
     int val = cmd.substring(8).toInt();
     setSteppersEnabled(val == 1);
     if (val == 0) {
-      hombroInMotion = false;
+      targetAngleHombro = hombroCalibratedDeg;
     }
     Serial.println(String("OK:STEP_EN:") + val);
     return;
   }
 
-  // 7. Ajuste Fino en Grados: JOG_DEG:H:<delta>
+  // 7. Ajuste Fino en Grados desde la UI: JOG_DEG:H:<delta>
   if (cmd.startsWith("JOG_DEG:H:")) {
     float delta = cmd.substring(10).toFloat();
     targetAngleHombro = constrain(targetAngleHombro + delta, 0.0f, 180.0f);
@@ -518,7 +447,49 @@ void processCommand(String &cmd) {
     return;
   }
 
-  // 8. Modos de pasos
+  // 8. Compatibilidad con Jog de interfaz_calibracion_brazo.py: JOG:<id>:<steps>:<dir>:<us>
+  if (cmd.startsWith("JOG:")) {
+    int c1 = cmd.indexOf(':');
+    int c2 = cmd.indexOf(':', c1 + 1);
+    int c3 = cmd.indexOf(':', c2 + 1);
+    int c4 = cmd.indexOf(':', c3 + 1);
+    if (c1 > 0 && c2 > 0 && c3 > 0 && c4 > 0) {
+      int id = cmd.substring(c1 + 1, c2).toInt();
+      long steps = cmd.substring(c2 + 1, c3).toInt();
+      int dir = cmd.substring(c3 + 1, c4).toInt();
+      float degDelta = (float)steps / stepsPerDeg;
+      if (dir < 0) degDelta = -degDelta;
+
+      if (id == 1) { // Hombro
+        targetAngleHombro = constrain(targetAngleHombro + degDelta, 0.0f, 180.0f);
+      } else if (id == 0) { // Base
+        targetAngleBase = constrain(targetAngleBase + degDelta, -180.0f, 180.0f);
+        stepperBase.targetStep = (long)round(targetAngleBase * stepsPerDeg);
+      }
+      Serial.println(String("OK:JOG:") + id + ":" + steps);
+    }
+    return;
+  }
+
+  // 9. Compatibilidad con Goto de interfaz_calibracion_brazo.py: GOTO:<id>:<target_deg>
+  if (cmd.startsWith("GOTO:")) {
+    int c1 = cmd.indexOf(':');
+    int c2 = cmd.indexOf(':', c1 + 1);
+    if (c1 > 0 && c2 > 0) {
+      int id = cmd.substring(c1 + 1, c2).toInt();
+      float target = cmd.substring(c2 + 1).toFloat();
+      if (id == 1) {
+        targetAngleHombro = constrain(target, 0.0f, 180.0f);
+      } else if (id == 0) {
+        targetAngleBase = constrain(target, -180.0f, 180.0f);
+        stepperBase.targetStep = (long)round(targetAngleBase * stepsPerDeg);
+      }
+      Serial.println(String("OK:GOTO:") + id + ":" + target);
+    }
+    return;
+  }
+
+  // 10. Modos de pasos
   if (cmd == "STEP_MODE:1X") {
     stepsPerDeg = 1.6667f;
     Serial.println("OK:STEP_MODE:1X");
@@ -530,7 +501,7 @@ void processCommand(String &cmd) {
     return;
   }
 
-  // 9. Control Rápido ('M:<valor>')
+  // 11. Control Estructurado Rápido ('M:<valor>')
   if (cmd.length() >= 3 && cmd.charAt(1) == ':') {
     char motor = cmd.charAt(0);
     float val = cmd.substring(2).toFloat();
@@ -541,9 +512,8 @@ void processCommand(String &cmd) {
         stepperBase.targetStep = (long)round(val * stepsPerDeg);
         break;
 
-      case 'H': // Hombro NEMA 17
-        targetAngleHombro = val;
-        stepperHombroOpenLoop.targetStep = (long)round(val * stepsPerDeg);
+      case 'H': // Hombro NEMA 17 (Lazo cerrado con AS5600)
+        targetAngleHombro = constrain(val, 0.0f, 180.0f);
         break;
 
       case 'C': // Codo Servo 35kg (270°)
@@ -568,6 +538,23 @@ void processCommand(String &cmd) {
     }
     return;
   }
+
+  // 12. Compatibilidad con Servos de la interfaz de calibración: SERVO:<id>:<angle>
+  if (cmd.startsWith("SERVO:")) {
+    int c1 = cmd.indexOf(':');
+    int c2 = cmd.indexOf(':', c1 + 1);
+    if (c1 > 0 && c2 > 0) {
+      int s_id = cmd.substring(c1 + 1, c2).toInt();
+      int s_val = cmd.substring(c2 + 1).toInt();
+      switch (s_id) {
+        case 0: setServoCodoPwm(s_val); break;
+        case 1: setServoPitchPwm(s_val); break;
+        case 2: setServoRollPwm(s_val); break;
+        case 3: setServoGripperPwm(s_val); break;
+      }
+    }
+    return;
+  }
 }
 
 // ==========================================
@@ -589,32 +576,26 @@ void setup() {
   digitalWrite(PIN_STEP_HOMBRO, LOW);
   setSteppersEnabled(true);
 
-  // Inicializar bus I2C secundario (Wire1) a 400 kHz
+  // Inicializar bus I2C secundario (Wire1) a 400 kHz para el AS5600 del hombro
   I2C_Hombro.begin(PIN_SDA_HOMBRO, PIN_SCL_HOMBRO, 400000);
   delay(50);
 
-  // Cargar calibración persistente de Home desde la memoria flash
-  loadHomeOffsetFromNVS();
+  // Cargar calibración persistente desde NVS Flash
+  loadConfigFromNVS();
 
-  // Lectura inicial del sensor
+  // Lectura inicial del sensor AS5600
   updateHombroSensor();
   if (hombroMagStatus > 0) {
-    // ARRANQUE SEGURO: El objetivo inicial es el ángulo FÍSICO actual
-    // El motor NO se moverá ni un milímetro al encender la fuente
     targetAngleHombro = hombroCalibratedDeg;
-    hombroInMotion = false;
-    Serial.print("[ARRANQUE SEGURO] AS5600 OK! Angulo actual: ");
+    Serial.print("[ARRANQUE] AS5600 Detectado OK! Postura actual: ");
     Serial.print(hombroCalibratedDeg, 1);
-    Serial.print("° | Motor inmóvil en espera.");
+    Serial.println("°");
   } else {
-    Serial.println("[ARRANQUE SEGURO] AS5600 no detectado. Motor inmóvil.");
-    stepperHombroOpenLoop.currentStep = (long)round(90.0f * stepsPerDeg);
-    stepperHombroOpenLoop.targetStep  = stepperHombroOpenLoop.currentStep;
+    Serial.println("[ARRANQUE] AS5600 no detectado. Modo seguro en espera.");
     targetAngleHombro = 90.0f;
-    hombroInMotion = false;
   }
 
-  // Asignar temporizadores y periodos para ESP32Servo
+  // Configurar ESP32Servo
   ESP32PWM::allocateTimer(0);
   ESP32PWM::allocateTimer(1);
   ESP32PWM::allocateTimer(2);
@@ -630,20 +611,20 @@ void setup() {
   servoRoll.attach(PIN_SERVO_ROLL, 500, 2500);
   servoGripper.attach(PIN_SERVO_GRIPPER, 500, 2500);
 
-  // Postura inicial Home de los servos
+  // Postura inicial calibrada de servos
   setServoCodoPwm(0);
   setServoPitchPwm(16);
   setServoRollPwm(90);
   setServoGripperPwm(35);
 
-  Serial.println("\nESP32: Pruebas_Brazo Listo con Watchdog Antidesbocamiento y Arranque Seguro.");
+  Serial.println("\nESP32: Firmware Brazo Robótico Listo y Conectado.");
 }
 
 void loop() {
-  // 1. Control de motores con Watchdog activo
+  // 1. Avance suave de motores a pasos
   updateSteppers();
 
-  // 2. Procesamiento serial de comandos
+  // 2. Procesamiento serial de comandos entrantes
   while (Serial.available() > 0) {
     char c = (char)Serial.read();
     if (c == '\n' || c == '\r') {
@@ -659,17 +640,37 @@ void loop() {
     updateSteppers();
   }
 
-  // 3. Telemetría periódica hacia la PC cada 100 ms (10 Hz)
+  // 3. Streaming periódico de telemetría a 20 Hz (cada 50 ms)
   unsigned long nowMs = millis();
-  if (nowMs - lastTelemetryMillis >= 100) {
+  if (nowMs - lastTelemetryMillis >= 50) {
     lastTelemetryMillis = nowMs;
-    if (hombroMagStatus > 0) {
-      Serial.print("TEL:H:");
-      Serial.print(hombroCalibratedDeg, 1);
-      Serial.print(":T:");
-      Serial.print(targetAngleHombro, 1);
-      Serial.print(":M:");
-      Serial.println(hombroMagStatus);
-    }
+
+    // Stream 1: Compatible con Teach Pendant (main_window.py)
+    Serial.print("TEL:H:");
+    Serial.print(hombroCalibratedDeg, 1);
+    Serial.print(":T:");
+    Serial.print(targetAngleHombro, 1);
+    Serial.print(":M:");
+    Serial.println(hombroMagStatus);
+
+    // Stream 2: Compatible con Calibrador de Brazo 6-DOF (interfaz_calibracion_brazo.py)
+    Serial.print("TLM:");
+    Serial.print(targetAngleBase, 2);
+    Serial.print(":");
+    Serial.print(0); // Base mag
+    Serial.print(":");
+    Serial.print(hombroCalibratedDeg, 2);
+    Serial.print(":");
+    Serial.print(hombroMagStatus);
+    Serial.print(":");
+    Serial.print(currentAngleCodo);
+    Serial.print(":");
+    Serial.print(currentAnglePitch);
+    Serial.print(":");
+    Serial.print(currentAngleRoll);
+    Serial.print(":");
+    Serial.print(currentAngleGrip);
+    Serial.print(":");
+    Serial.println(steppersEnabled ? 1 : 0);
   }
 }

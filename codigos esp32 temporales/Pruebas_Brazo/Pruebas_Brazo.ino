@@ -46,8 +46,8 @@
 
 // --- SENTIDO DE GIRO ---
 #define DIR_INVERT_BASE    false
-// Con DIR del AS5600 conectado a 3.3V (CCW), dirInvertHombro en true empareja el lazo cerrado
-bool dirInvertHombro      = true;  
+// Con DIR del AS5600 conectado a GND, dirInvertHombro en false invierte el sentido de giro del motor
+bool dirInvertHombro      = false;  
 bool invertSensorHombro   = false; 
 
 // --- SERVOMOTORES ---
@@ -109,7 +109,7 @@ struct StepperAxis {
 };
 
 StepperAxis stepperBase   = {PIN_STEP_BASE,   PIN_DIR_BASE,   DIR_INVERT_BASE,   0, 0, 0, 0};
-StepperAxis stepperHombroOpenLoop = {PIN_STEP_HOMBRO, PIN_DIR_HOMBRO, false, 2400, 2400, 0, 0};
+StepperAxis stepperHombroOpenLoop = {PIN_STEP_HOMBRO, PIN_DIR_HOMBRO, true, 2400, 2400, 0, 0};
 
 unsigned long lastHombroStepMicros = 0;
 unsigned long lastSensorReadMicros = 0;

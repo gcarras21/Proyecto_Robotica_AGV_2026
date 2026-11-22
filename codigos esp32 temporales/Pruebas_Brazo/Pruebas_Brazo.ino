@@ -66,9 +66,9 @@
 
 // --- SENTIDO DE GIRO ---
 #define DIR_INVERT_BASE    false
-// Con DIR del AS5600 en GND, ambos en true proporcionan giro invertido con retroalimentación negativa estable
-bool dirInvertHombro          = true;  
-bool invertSensorHombro       = true; 
+// Con DIR del AS5600 conectado a GND, dirInvertHombro en false asegura lazo cerrado con retroalimentacion negativa estable
+bool dirInvertHombro          = false;  
+bool invertSensorHombro       = false; 
 
 // --- SERVOMOTORES ---
 #define PIN_SERVO_CODO    18  // Servo 35 kg (270°)
@@ -152,7 +152,7 @@ void loadHomeOffsetFromNVS() {
   prefs.begin("robot_arm", true);
   hombroZeroOffset = prefs.getFloat("h_offset", 0.0f);
   hombroHomeCalibrated = prefs.getBool("h_calib", false);
-  bool savedInv = prefs.getBool("h_inv", true); // Por defecto true (invertido)
+  bool savedInv = prefs.getBool("h_inv", false); // Por defecto false (retroalimentacion negativa estable)
   dirInvertHombro = savedInv;
   invertSensorHombro = savedInv;
   prefs.end();
@@ -487,7 +487,11 @@ void processCommand(String &cmd) {
 
   // 3. Fijar Posición Actual como Home (90°) y Guardar en Flash (NVS)
   if (cmd == "HOME" || cmd == "SET_HOME" || cmd == "SET_ZERO:1" || cmd == "CALIB_HOME") {
-    updateHombroSensor();
+    // 20 muestras consecutivas de cebado para garantizar que hombroFilteredRaw esté 100% asentado
+    for (int i = 0; i < 20; i++) {
+      updateHombroSensor();
+      delay(5);
+    }
     if (hombroMagStatus > 0) {
       float newOffset;
       if (invertSensorHombro) {

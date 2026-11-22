@@ -12,10 +12,42 @@ BAUD_RATE = 115200
 JOINT_LIMITS = {
     'B': {'min': -180, 'max': 180, 'init': 0},
     'H': {'min': 0, 'max': 180, 'init': 90},
-    'C': {'min': 0, 'max': 180, 'init': 0},   # Codo (0° = vertical arriba según Foto 2 y calibración)
-    'P': {'min': 0, 'max': 180, 'init': 90},
-    'Y': {'min': 0, 'max': 180, 'init': 90},   # Roll axial de muñeca (0° izq, 90° centro, 180° der)
-    'G': {'min': 35, 'max': 120, 'init': 35}   # Gripper (35° cerrado, 120° abierto según calibración)
+    'C': {'min': 0, 'max': 180, 'init': 0},   # Codo (0° = vertical arriba según Foto 1 y calibración)
+    'P': {'min': 0, 'max': 180, 'init': 90},  # Pitch (90° = horizontal al frente según Foto 4, 0° = arriba según Foto 5)
+    'Y': {'min': 0, 'max': 180, 'init': 90},  # Roll axial de muñeca (0° izq, 90° centro, 180° der)
+    'G': {'min': 35, 'max': 120, 'init': 35}  # Gripper (35° cerrado, 120° abierto según calibración)
+}
+
+# --- Calibración Sim-to-Real de Servomotores ---
+# Mapeo por interpolación lineal por tramos: { motor_id: { 'points': [(sim_deg, hw_pwm)], 'min_pwm': int, 'max_pwm': int } }
+# Calibrado a partir de las posturas reales validadas físicamente en banco:
+SERVO_CALIBRATION = {
+    'C': {  # Codo (Servo 35kg 270°)
+        # 0° (Gemelo Arriba) -> PWM 46 (Foto 1)
+        # 90° (Gemelo Recto Horizontal) -> PWM 136 (Foto 2)
+        # 180° (Gemelo Abajo Vertical) -> PWM 226 (Foto 3 real)
+        'points': [(0, 46), (90, 136), (180, 226)],
+        'min_pwm': 0,
+        'max_pwm': 270
+    },
+    'P': {  # Muñeca Pitch (Servo 180°)
+        # 0° (Gemelo Arriba) -> PWM 106 (Foto 5)
+        # 90° (Gemelo Recto al Frente) -> PWM 16 (Foto 4)
+        # 180° (Gemelo Abajo hacia el suelo) -> PWM 135
+        'points': [(0, 106), (90, 16), (180, 135)],
+        'min_pwm': 0,
+        'max_pwm': 180
+    },
+    'Y': {  # Muñeca Roll (Servo 180°)
+        'points': [(0, 0), (90, 90), (180, 180)],
+        'min_pwm': 0,
+        'max_pwm': 180
+    },
+    'G': {  # Gripper (Pinza)
+        'points': [(35, 35), (120, 120)],
+        'min_pwm': 35,
+        'max_pwm': 120
+    }
 }
 
 # --- Offsets de Visión Artificial ---

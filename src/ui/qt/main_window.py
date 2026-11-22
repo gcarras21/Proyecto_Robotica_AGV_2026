@@ -351,6 +351,22 @@ class IndustrialPendantWindow(QMainWindow):
         h_j_actions.addWidget(btn_j_gripper)
         l_joints.addLayout(h_j_actions)
 
+        # Posturas Rápidas Predefinidas para Verificación Sim-to-Real
+        h_presets = QHBoxLayout()
+        h_presets.setSpacing(4)
+        btn_pose_ext = QPushButton("📏 Recto Extendido")
+        btn_pose_ext.setToolTip("H:90°, C:90° (Recto), P:90° (Al frente)")
+        btn_pose_ext.setStyleSheet("font-size: 10px; padding: 3px 6px;")
+        btn_pose_ext.clicked.connect(lambda: self.set_preset_pose(90, 90, 90))
+        h_presets.addWidget(btn_pose_ext)
+
+        btn_pose_down = QPushButton("📐 Escuadra Abajo")
+        btn_pose_down.setToolTip("H:90°, C:180° (Abajo a la mesa), P:90°")
+        btn_pose_down.setStyleSheet("font-size: 10px; padding: 3px 6px;")
+        btn_pose_down.clicked.connect(lambda: self.set_preset_pose(90, 180, 90))
+        h_presets.addWidget(btn_pose_down)
+        l_joints.addLayout(h_presets)
+
         # -------------------------------------------------------------
         # Tarjeta: Configuración de Home y Sensor AS5600
         # -------------------------------------------------------------
@@ -1214,28 +1230,30 @@ class IndustrialPendantWindow(QMainWindow):
             self.btn_hw_connect.setText("🔌 Conectar Hardware")
             self.btn_hw_connect.setStyleSheet("background-color: #2C2623; color: #FBF7F5; border: 1px solid #3D352F; border-radius: 14px; padding: 4px 14px; font-weight: bold; font-size: 11px;")
 
+    def set_preset_pose(self, h, c, p):
+        """Mueve de forma coordinada Hombro, Codo y Pitch a una postura clave de calibración."""
+        targets = {'H': h, 'C': c, 'P': p}
+        for k, v in targets.items():
+            self.servos[k] = v
+            self.joint_sliders[k].blockSignals(True)
+            self.joint_sliders[k].setValue(v)
+            self.joint_sliders[k].blockSignals(False)
+            if k in self.joint_labels:
+                self.joint_labels[k].setText(f"{v}°")
+            self.send_servo_command(k, v)
+        self.update_robot_state()
+
     def angle_to_hardware_pwm(self, motor_id, angle):
         """
-        Convierte ángulos de cinemática/UI a PWM físico según la calibración real:
-        - Codo ('C'): 0° Arriba (Gemelo) = PWM 0° (Físico), 90° Recto = PWM 93°, 180° Abajo = PWM 180°
-        - Pitch ('P'): 90° Recto (Gemelo) = PWM 16° (Físico), 0° Arriba = PWM 106°
+        Convierte ángulos de cinemática/UI a PWM físico según SERVO_CALIBRATION en config.py
+        utilizando interpolación lineal por tramos calibrada en banco real.
         """
-        if motor_id == 'C':
-            # Codo: sentido idéntico al gemelo digital (0° arriba, 90° recto, 180° abajo)
-            if angle <= 90:
-                pwm = (float(angle) / 90.0) * 93.0
-            else:
-                pwm = 93.0 + ((float(angle) - 90.0) / 90.0) * (180.0 - 93.0)
-            return int(round(max(0, min(180, pwm))))
-        elif motor_id == 'P':
-            # Muñeca Pitch: calibración física verificada (0° Arriba = 106°, 90° Recto = 16°)
-            if angle <= 90:
-                t = float(angle) / 90.0
-                pwm = 106.0 + t * (16.0 - 106.0) # 106° a 16°
-            else:
-                t = (float(angle) - 90.0) / 90.0
-                pwm = 16.0 + t * (135.0 - 16.0)
-            return int(round(max(0, min(180, pwm))))
+        if motor_id in SERVO_CALIBRATION:
+            calib = SERVO_CALIBRATION[motor_id]
+            sim_pts = [p[0] for p in calib['points']]
+            pwm_pts = [p[1] for p in calib['points']]
+            pwm = float(np.interp(angle, sim_pts, pwm_pts))
+            return int(round(max(calib['min_pwm'], min(calib['max_pwm'], pwm))))
         return int(round(angle))
 
     def send_servo_command(self, motor_id, angle):
@@ -1274,6 +1292,12 @@ class IndustrialPendantWindow(QMainWindow):
         """Fija la postura física actual del AS5600 como 90.0° y la guarda permanentemente en la flash del ESP32."""
         if self.is_hardware_connected and self.serial_manager:
             self.serial_manager.send_raw("SET_HOME\n")
+            # Asegurar que los steppers queden energizados para retener firmemente el nuevo Home
+            self.steppers_energized = True
+            self.serial_manager.send_raw("STEP_EN:1\n")
+            if hasattr(self, 'btn_stepper_power'):
+                self.btn_stepper_power.setText("⚡ Desenergizar (Mover con la mano)")
+                self.btn_stepper_power.setStyleSheet("")
         self.servos['H'] = 90
         self.joint_sliders['H'].blockSignals(True)
         self.joint_sliders['H'].setValue(90)

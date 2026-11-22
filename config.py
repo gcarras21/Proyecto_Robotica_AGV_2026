@@ -1,8 +1,8 @@
 # Configuración Global del Brazo Robótico
 
 # --- Comunicación Serial ---
-# Cambia esto al puerto COM de tu Arduino (ej. 'COM3' en Windows, '/dev/ttyUSB0' en Linux)
-SERIAL_PORT = 'COM4'
+# Cambia esto al puerto COM de tu Arduino/ESP32 (ej. 'COM3', 'COM4', 'COM6' en Windows)
+SERIAL_PORT = 'COM6'
 BAUD_RATE = 115200
 
 # --- Límites Físicos de los Motores (Mínimo, Máximo, Posición Inicial) ---

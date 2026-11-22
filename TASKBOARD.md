@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Selector dinamico de puertos COM en interfaz y actualizacion config.py | `config.py`, `src/ui/qt/main_window.py` | 2026-11-21 |
 | Gabriel | Restaurar estabilidad de lazo cerrado en Home y corregir sentido cinemático de hombro | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-21 |
 | Gabriel | Invertir unicamente el sentido de giro del motor del hombro | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-21 |
 | Gabriel | Revertir ultimo cambio danado a commit 08452fb | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-21 |

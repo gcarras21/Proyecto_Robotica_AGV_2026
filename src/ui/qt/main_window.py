@@ -32,6 +32,7 @@ from src.core.collision import CollisionEngine
 from src.core.path_planner import RRT
 from src.rover.differential_drive import DifferentialDriveBase
 from src.hardware.serial_manager import SerialManager
+import serial.tools.list_ports
 from src.vision.camera import Camera
 from src.vision.tracker import VisionTracker
 from config import *
@@ -159,12 +160,50 @@ class IndustrialPendantWindow(QMainWindow):
 
         layout.addStretch()
 
+        # Selector de Puerto COM y botón de refresco
+        self.combo_ports = QComboBox()
+        self.combo_ports.setFixedHeight(30)
+        self.combo_ports.setMinimumWidth(85)
+        self.combo_ports.setToolTip("Puerto COM del microcontrolador (ESP32 / Arduino)")
+        self.combo_ports.setStyleSheet("""
+            QComboBox {
+                background-color: #221E1C;
+                color: #FBF7F5;
+                border: 1px solid #3D352F;
+                border-radius: 8px;
+                padding: 2px 8px;
+                font-weight: bold;
+                font-size: 11px;
+            }
+            QComboBox::drop-down {
+                border: none;
+                width: 16px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: #221E1C;
+                color: #FBF7F5;
+                selection-background-color: #FF7A00;
+                selection-color: #141211;
+                border: 1px solid #3D352F;
+            }
+        """)
+        layout.addWidget(self.combo_ports)
+
+        self.btn_refresh_ports = QPushButton("🔄")
+        self.btn_refresh_ports.setFixedSize(30, 30)
+        self.btn_refresh_ports.setToolTip("Escanear puertos COM disponibles en Windows")
+        self.btn_refresh_ports.setStyleSheet("background-color: #221E1C; color: #FBF7F5; border: 1px solid #3D352F; border-radius: 8px; font-size: 11px;")
+        self.btn_refresh_ports.clicked.connect(self.refresh_com_ports)
+        layout.addWidget(self.btn_refresh_ports)
+
         # Botón Chip: Conectar Hardware Físico
         self.btn_hw_connect = QPushButton("🔌 Conectar Hardware")
         self.btn_hw_connect.setFixedHeight(30)
         self.btn_hw_connect.setStyleSheet("background-color: #2C2623; color: #FBF7F5; border: 1px solid #3D352F; border-radius: 14px; padding: 4px 14px; font-weight: bold; font-size: 11px;")
         self.btn_hw_connect.clicked.connect(self.toggle_hardware_connection)
         layout.addWidget(self.btn_hw_connect)
+
+        self.refresh_com_ports()
 
         # Chips de Estado Compactos con Indicador LED
         self.badge_m1 = QLabel("○ Mando 1 (AGV): Inactivo")
@@ -1116,28 +1155,62 @@ class IndustrialPendantWindow(QMainWindow):
         self.drive_agv(0.0, 0.0)
 
     # =========================================================================
-    # COMUNICACIÓN SERIAL HARDWARE (ARDUINO)
+    # COMUNICACIÓN SERIAL HARDWARE (ESP32 / ARDUINO)
     # =========================================================================
+    def refresh_com_ports(self):
+        """Escanea y actualiza los puertos COM disponibles en Windows."""
+        try:
+            ports = [p.device for p in serial.tools.list_ports.comports()]
+        except Exception:
+            ports = []
+
+        curr = self.combo_ports.currentText().strip() if hasattr(self, 'combo_ports') else ""
+        self.combo_ports.blockSignals(True)
+        self.combo_ports.clear()
+
+        if not ports:
+            self.combo_ports.addItem(SERIAL_PORT)
+        else:
+            for p in ports:
+                self.combo_ports.addItem(p)
+
+        # Preseleccionar el puerto activo anterior, o el configurado, o el primero
+        idx = self.combo_ports.findText(curr)
+        if idx >= 0:
+            self.combo_ports.setCurrentIndex(idx)
+        else:
+            idx_cfg = self.combo_ports.findText(SERIAL_PORT)
+            if idx_cfg >= 0:
+                self.combo_ports.setCurrentIndex(idx_cfg)
+            else:
+                self.combo_ports.setCurrentIndex(0)
+        self.combo_ports.blockSignals(False)
+
     def toggle_hardware_connection(self):
-        """Abre o cierra el puerto serie."""
+        """Abre o cierra el puerto serie usando el puerto seleccionado en el combo."""
         if not self.is_hardware_connected:
+            port = self.combo_ports.currentText().strip() if hasattr(self, 'combo_ports') and self.combo_ports.currentText().strip() else SERIAL_PORT
             try:
-                self.serial_manager = SerialManager(SERIAL_PORT, BAUD_RATE)
+                self.serial_manager = SerialManager(port, BAUD_RATE)
                 if self.serial_manager.arduino:
                     self.is_hardware_connected = True
+                    self.combo_ports.setEnabled(False)
+                    self.btn_refresh_ports.setEnabled(False)
                     self.btn_hw_connect.setText("🔌 Desconectar HW")
                     self.btn_hw_connect.setStyleSheet("background-color: #22C55E; color: #141211; border: 1px solid #22C55E; border-radius: 14px; padding: 4px 14px; font-weight: bold; font-size: 11px;")
                     for k, val in self.servos.items():
                         if k != 'H':  # El hombro mantiene su postura actual segura hasta comando explícito
                             self.send_servo_command(k, val)
                 else:
-                    QMessageBox.critical(self, "Error Serial", f"No se pudo conectar a {SERIAL_PORT}.")
+                    QMessageBox.critical(self, "Error Serial", f"No se pudo conectar a {port}.\n\nVerifica que esté enchufado y que el Monitor Serial de Arduino IDE esté cerrado.")
             except Exception as e:
                 QMessageBox.critical(self, "Error de Conexión", str(e))
         else:
             if self.serial_manager:
                 self.serial_manager.close()
             self.is_hardware_connected = False
+            self.combo_ports.setEnabled(True)
+            self.btn_refresh_ports.setEnabled(True)
             self.btn_hw_connect.setText("🔌 Conectar Hardware")
             self.btn_hw_connect.setStyleSheet("background-color: #2C2623; color: #FBF7F5; border: 1px solid #3D352F; border-radius: 14px; padding: 4px 14px; font-weight: bold; font-size: 11px;")
 

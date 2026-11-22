@@ -1,23 +1,43 @@
 /*
  * ======================================================================================
- * PROYECTO ROBÓTICA AGV - FIRMWARE PRUEBAS BRAZO CON SENSOR AS5600 (LAZO CERRADO Y WATCHDOG)
+ * PROYECTO ROBÓTICA AGV - FIRMWARE PRUEBAS BRAZO CON SENSOR AS5600 (LAZO CERRADO Y NVS)
  * ======================================================================================
  * Archivo: Pruebas_Brazo.ino
  * Carpeta: codigos esp32 temporales/Pruebas_Brazo/
  * 
- * Protección Antidesbocamiento y Seguridad:
- *  1. WATCHDOG DE LAZO CERRADO ACTIVO:
- *     - Detecta si el motor gira en sentido contrario (error creciendo en vez de reducirse).
- *     - Si detecta retroalimentación positiva, auto-invierte la dirección en menos de 1° de giro.
- *     - Si el sensor no reporta movimiento tras 75 pasos (imán suelto/atascado), frena de emergencia.
+ * Actuadores y Sensores:
+ *  - 1 Sensor Magnético AS5600 (12-bit I2C) en el HOMBRO:
+ *      * Bus: Wire1 (I2C secundario del ESP32)
+ *      * SDA: GPIO 19
+ *      * SCL: GPIO 23
+ *      * VCC: 3.3V (ESP32 3V3)
+ *      * GND: GND
+ *      * DIR: GND (Conectado a GND permanentemente)
+ *  - 2 Motores Paso a Paso NEMA 17:
+ *      * Hombro: Control de LAZO CERRADO ABSOLUTO (Closed-Loop) con AS5600
+ *      * Base: Acumulador de pasos / lazo abierto (hasta conectar su sensor)
+ *  - 4 Servomotores:
+ *      * Codo: Servo 35kg (Rango físico 270°, mapeo exacto a writeMicroseconds 500-2500 us)
+ *      * Muñeca Pitch: Rango 180° (calibrado 0° arriba = 106°, 90° recto = 16°)
+ *      * Muñeca Roll: Rango 180° (90° centro)
+ *      * Gripper/Pinza: Rango 180° (35° cerrado a 120° abierto)
+ * 
+ * Mejoras de Estabilidad y Seguridad:
+ *  1. TRIPLE FILTRADO DIGITAL ANTIVIBRACIÓN:
+ *     - Filtro de silicio interno del AS5600: Slow Filter 16x + Histéresis 3 LSBs (Registro CONF 0x07/0x08).
+ *     - Filtro digital exponencial EMA (alpha = 0.10) en el microcontrolador.
+ *     - Banda muerta con histéresis (1.5° para arrancar, 0.6° para detenerse).
+ *     -> Cero vibraciones parásitas por separación del imán / Cero hunting.
  *  2. ARRANQUE SEGURO (SAFE POWER-ON):
- *     - Al encender la fuente, el motor retiene la posición actual física sin dar tirones ni moverse.
- *     - Solo se desplaza cuando la UI o el mando envía una orden explícita.
- *  3. TRIPLE FILTRADO DIGITAL (EMA):
- *     - Elimina el ruido magnético por distancia del imán sin modificar el diseño 3D.
- *     - Banda muerta con histéresis (1.2° arranque, 0.4° parada) para cero vibración / cero hunting.
- *  4. PERSISTENCIA DE HOME EN FLASH (NVS / Preferences):
- *     - El Home fijado no se borra al reiniciar.
+ *     - Los steppers se inicializan desenergizados durante el arranque.
+ *     - Se ceba el filtro EMA con 20 lecturas de precalentamiento (200 ms).
+ *     - Si hay Home en NVS, targetAngleHombro = 90.0°; si no, ángulo actual de reposo.
+ *     - El motor NO se desboca ni da sacudidas al encender la fuente de alimentación.
+ *  3. INVERSIÓN EMPAREJADA (FEEDBACK SIEMPRE NEGATIVO):
+ *     - dirInvertHombro e invertSensorHombro se conmutan en tándem con INV_DIR.
+ *     - Elimina la posibilidad de retroalimentación positiva (desbocamiento).
+ *  4. PERSISTENCIA EN MEMORIA FLASH (NVS / Preferences):
+ *     - Offset de Home y sentido de giro guardados permanentemente.
  * ======================================================================================
  */
 
@@ -46,10 +66,9 @@
 
 // --- SENTIDO DE GIRO ---
 #define DIR_INVERT_BASE    false
-// dirInvertHombro en true asegura la estabilidad del lazo cerrado (retroalimentación negativa / retorno a Home)
+// Con DIR del AS5600 en GND, ambos en true proporcionan giro invertido con retroalimentación negativa estable
 bool dirInvertHombro          = true;  
-bool invertShoulderMotion     = true; // Invierte el sentido del mando: Subir (<90°) sube el brazo, Bajar (>90°) lo baja
-bool invertSensorHombro       = false; 
+bool invertSensorHombro       = true; 
 
 // --- SERVOMOTORES ---
 #define PIN_SERVO_CODO    18  // Servo 35 kg (270°)
@@ -74,16 +93,16 @@ float hombroCalibratedDeg = 90.0f; // Ángulo final (90° = Home horizontal)
 float hombroZeroOffset    = 0.0f;  // Offset guardado en flash
 uint8_t hombroMagStatus   = 0;     // 0=Sin imán, 1=OK, 2=Débil, 3=Fuerte
 
-float targetAngleHombro   = 90.0f; // Objetivo hombro
+float targetAngleHombro   = 90.0f; // Objetivo hombro (90° = Home horizontal)
 float targetAngleBase     = 0.0f;  // Objetivo base
 
-// Filtro digital y banda muerta con histéresis
-const float EMA_ALPHA         = 0.18f; // Suavizado de ruido magnético
-const float DEAD_ZONE_START   = 1.2f;  // Error mínimo para que el motor empiece a moverse
-const float DEAD_ZONE_STOP    = 0.4f;  // Error al cual el motor se detiene por completo
-bool hombroInMotion           = false; // Estado de movimiento
+// Filtro digital reforzado y banda muerta con histéresis (inmune a vibración del imán)
+const float EMA_ALPHA         = 0.10f; // Suavizado reforzado para eliminar oscilaciones del imán
+const float DEAD_ZONE_START   = 1.5f;  // Error mínimo para iniciar movimiento
+const float DEAD_ZONE_STOP    = 0.6f;  // Error para parada completa y retención
+bool hombroInMotion           = false; // Bandera de movimiento activo
 
-// --- VARIABLES DEL WATCHDOG DE SEGURIDAD ---
+// Variables de diagnóstico y seguridad
 int closedLoopStepsSinceCheck = 0;
 float lastCheckError          = 0.0f;
 float lastCheckAngle          = 0.0f;
@@ -94,7 +113,7 @@ int stallDetectionCount       = 0;
 // ==========================================
 float stepsPerDeg = 26.6667f; // 16x micropasos por defecto
 
-const unsigned long CRUISE_INTERVAL_US = 700;  // Velocidad de crucero (~50 RPM segura)
+const unsigned long CRUISE_INTERVAL_US = 700;  // Velocidad de crucero (~50 RPM)
 const unsigned long SLOW_INTERVAL_US   = 1500; // Velocidad de aproximación fina
 const unsigned long START_INTERVAL_US  = 2200; // Intervalo de arranque suave
 
@@ -122,7 +141,7 @@ Servo servoPitch;
 Servo servoRoll;
 Servo servoGripper;
 
-bool steppersEnabled = true;
+bool steppersEnabled = false;
 String serialBuffer = "";
 
 // ==========================================
@@ -133,11 +152,16 @@ void loadHomeOffsetFromNVS() {
   prefs.begin("robot_arm", true);
   hombroZeroOffset = prefs.getFloat("h_offset", 0.0f);
   hombroHomeCalibrated = prefs.getBool("h_calib", false);
+  bool savedInv = prefs.getBool("h_inv", true); // Por defecto true (invertido)
+  dirInvertHombro = savedInv;
+  invertSensorHombro = savedInv;
   prefs.end();
 
   if (hombroHomeCalibrated) {
     Serial.print("[NVS] Home cargado de Flash: Offset=");
-    Serial.println(hombroZeroOffset, 2);
+    Serial.print(hombroZeroOffset, 2);
+    Serial.print(" | Sentido Invertido=");
+    Serial.println(dirInvertHombro ? "SI" : "NO");
   } else {
     Serial.println("[NVS] Sin calibracion previa. Usa 'SET_HOME' desde la UI.");
   }
@@ -147,6 +171,7 @@ void saveHomeOffsetToNVS(float offset) {
   prefs.begin("robot_arm", false);
   prefs.putFloat("h_offset", offset);
   prefs.putBool("h_calib", true);
+  prefs.putBool("h_inv", dirInvertHombro);
   prefs.end();
   hombroZeroOffset = offset;
   hombroHomeCalibrated = true;
@@ -162,6 +187,16 @@ float normalizeAngle(float angle) {
   while (angle < 0.0f) angle += 360.0f;
   while (angle >= 360.0f) angle -= 360.0f;
   return angle;
+}
+
+void configureAS5600SiliconFilter(TwoWire &wirePort) {
+  // Configuración de filtro interno en el silicio del AS5600:
+  // Slow Filter 16x (SF=00) + Histéresis 3 LSBs (HYST=11) + Power Mode Normal (PM=00) -> 0x0C en registro 0x08
+  wirePort.beginTransmission(0x36);
+  wirePort.write(0x07); // Registro CONF MSB
+  wirePort.write(0x00); // MSB
+  wirePort.write(0x0C); // LSB
+  wirePort.endTransmission();
 }
 
 uint8_t readAS5600(TwoWire &wirePort, float &angleDeg, uint8_t &magStatus) {
@@ -220,9 +255,11 @@ void updateHombroSensor() {
     }
 
     // Ángulo calibrado respecto al Home guardado
-    float angle = hombroFilteredRaw - hombroZeroOffset;
+    float angle;
     if (invertSensorHombro) {
-      angle = -angle;
+      angle = -(hombroFilteredRaw - hombroZeroOffset);
+    } else {
+      angle = hombroFilteredRaw - hombroZeroOffset;
     }
     hombroCalibratedDeg = normalizeAngle(angle);
   }
@@ -277,7 +314,7 @@ inline void stepOneAxis(StepperAxis &st) {
 }
 
 // ==========================================
-// LAZO CERRADO CON WATCHDOG ANTIDESBOCAMIENTO (HOMBRO)
+// LAZO CERRADO ESTABLE CON PROTECCIÓN DE SEGURIDAD (HOMBRO)
 // ==========================================
 
 void updateClosedLoopHombro() {
@@ -299,14 +336,14 @@ void updateClosedLoopHombro() {
     updateHombroSensor();
   }
 
-  // Cálculo de error angular más corto en círculo
+  // Cálculo de error angular más corto en círculo (-180° a +180°)
   float error = targetAngleHombro - hombroCalibratedDeg;
   if (error > 180.0f) error -= 360.0f;
   if (error < -180.0f) error += 360.0f;
 
   float absError = abs(error);
 
-  // Control de histéresis: no arranca con ruido pequeño
+  // Control de histéresis: no arranca con ruido pequeño del imán
   if (!hombroInMotion) {
     if (absError > DEAD_ZONE_START) {
       hombroInMotion = true;
@@ -326,31 +363,26 @@ void updateClosedLoopHombro() {
 
   if (hombroInMotion) {
     // -------------------------------------------------------------
-    // WATCHDOG DE SEGURIDAD (Cada 25 micropasos ≈ 0.9° de movimiento)
+    // PROTECCIÓN DE SEGURIDAD (Cada 60 micropasos ≈ 2.25° de giro)
     // -------------------------------------------------------------
-    if (closedLoopStepsSinceCheck >= 25) {
+    if (closedLoopStepsSinceCheck >= 60) {
       closedLoopStepsSinceCheck = 0;
 
       float prevAbsError = abs(lastCheckError);
-      // 1. Detección de Retroalimentación Positiva (Sentido Invertido)
-      if (absError > prevAbsError + 0.6f) {
-        // El error está CRECIENDO en lugar de encogerse.
-        // Auto-invertir de inmediato para revertir el sentido y frenar desbocamiento
-        dirInvertHombro = !dirInvertHombro;
-        Serial.println("[WATCHDOG] ¡Sentido invertido detectado! Invirtiendo direccion para auto-correccion.");
-        lastCheckError = error;
-        lastCheckAngle = hombroCalibratedDeg;
+      // 1. Detección de Desbocamiento Anómalo (El error creció en vez de reducirse en > 4°)
+      if (absError > prevAbsError + 4.0f) {
+        hombroInMotion = false;
+        Serial.println("[SEGURIDAD ALERTA] Divergencia anomala de error. Motor detenido.");
         return;
       }
 
-      // 2. Detección de Sensor Bloqueado / Imán Resbalando
+      // 2. Detección de Sensor Bloqueado / Imán Desprendido (180 pasos sin cambio en sensor)
       float deltaAngle = abs(hombroCalibratedDeg - lastCheckAngle);
-      if (deltaAngle < 0.10f) {
+      if (deltaAngle < 0.15f) {
         stallDetectionCount++;
-        if (stallDetectionCount >= 4) { // 100 pasos sin cambio en sensor
+        if (stallDetectionCount >= 3) {
           hombroInMotion = false;
-          // NO sobreescribir targetAngleHombro para no borrar el Home del usuario
-          Serial.println("[WATCHDOG ALERTA] Sensor no detecta movimiento. Pausa de seguridad.");
+          Serial.println("[SEGURIDAD ALERTA] Sensor no detecta rotacion tras 180 pasos. Pausa de seguridad.");
           return;
         }
       } else {
@@ -361,16 +393,16 @@ void updateClosedLoopHombro() {
       lastCheckAngle = hombroCalibratedDeg;
     }
 
-    // Intervalo de pasos según cercanía al objetivo
+    // Intervalo de pasos según cercanía al objetivo (perfil de desaceleración fina)
     unsigned long interval = CRUISE_INTERVAL_US;
-    if (absError < 3.0f) {
-      interval = SLOW_INTERVAL_US;
+    if (absError < 3.5f) {
+      interval = SLOW_INTERVAL_US; // Parada suave sin sobreimpulso ni golpe mecánico
     }
 
     if (now - lastHombroStepMicros >= interval) {
       lastHombroStepMicros = now;
 
-      // Sentido de giro según error
+      // Sentido de giro según signo del error
       int dir = (error > 0) ? 1 : -1;
       bool dirState = (dir > 0);
       if (dirInvertHombro) dirState = !dirState;
@@ -453,11 +485,16 @@ void processCommand(String &cmd) {
     return;
   }
 
-  // 3. Fijar Posición Actual como Home (90°) y Guardar en Flash
+  // 3. Fijar Posición Actual como Home (90°) y Guardar en Flash (NVS)
   if (cmd == "HOME" || cmd == "SET_HOME" || cmd == "SET_ZERO:1" || cmd == "CALIB_HOME") {
     updateHombroSensor();
     if (hombroMagStatus > 0) {
-      float newOffset = normalizeAngle(hombroFilteredRaw - 90.0f);
+      float newOffset;
+      if (invertSensorHombro) {
+        newOffset = normalizeAngle(hombroFilteredRaw + 90.0f);
+      } else {
+        newOffset = normalizeAngle(hombroFilteredRaw - 90.0f);
+      }
       saveHomeOffsetToNVS(newOffset);
       targetAngleHombro = 90.0f;
       hombroCalibratedDeg = 90.0f;
@@ -476,17 +513,22 @@ void processCommand(String &cmd) {
     return;
   }
 
-  // 4. Inversiones de Dirección
-  if (cmd == "INV_ENC:1") {
-    invertSensorHombro = !invertSensorHombro;
-    Serial.print("OK:INVERT_SENSOR_HOMBRO=");
-    Serial.println(invertSensorHombro ? "TRUE" : "FALSE");
-    return;
-  }
+  // 4. Inversión de Sentido en Tándem (Mantiene siempre lazo cerrado estable)
   if (cmd == "INV_DIR:1" || cmd == "INV_DIR") {
-    invertShoulderMotion = !invertShoulderMotion;
-    Serial.print("OK:INVERT_SHOULDER_MOTION=");
-    Serial.println(invertShoulderMotion ? "TRUE" : "FALSE");
+    dirInvertHombro = !dirInvertHombro;
+    invertSensorHombro = dirInvertHombro;
+    prefs.begin("robot_arm", false);
+    prefs.putBool("h_inv", dirInvertHombro);
+    prefs.end();
+    // Recalcular offset para que la postura física actual mantenga el ángulo actual sin saltos
+    if (invertSensorHombro) {
+      hombroZeroOffset = normalizeAngle(hombroFilteredRaw + hombroCalibratedDeg);
+    } else {
+      hombroZeroOffset = normalizeAngle(hombroFilteredRaw - hombroCalibratedDeg);
+    }
+    saveHomeOffsetToNVS(hombroZeroOffset);
+    Serial.print("OK:INVERT_DIR=");
+    Serial.println(dirInvertHombro ? "INVERTIDO" : "NORMAL");
     return;
   }
 
@@ -513,10 +555,9 @@ void processCommand(String &cmd) {
   // 7. Ajuste Fino en Grados: JOG_DEG:H:<delta>
   if (cmd.startsWith("JOG_DEG:H:")) {
     float delta = cmd.substring(10).toFloat();
-    float effDelta = invertShoulderMotion ? -delta : delta;
-    targetAngleHombro = constrain(targetAngleHombro + effDelta, 0.0f, 180.0f);
+    targetAngleHombro = constrain(targetAngleHombro + delta, 0.0f, 180.0f);
     Serial.print("OK:JOG_DEG:H:TARGET=");
-    Serial.println(invertShoulderMotion ? (180.0f - targetAngleHombro) : targetAngleHombro, 2);
+    Serial.println(targetAngleHombro, 2);
     return;
   }
 
@@ -532,7 +573,7 @@ void processCommand(String &cmd) {
     return;
   }
 
-  // 9. Control Rápido ('M:<valor>')
+  // 9. Control Directo de Ejes ('M:<valor>')
   if (cmd.length() >= 3 && cmd.charAt(1) == ':') {
     char motor = cmd.charAt(0);
     float val = cmd.substring(2).toFloat();
@@ -543,9 +584,9 @@ void processCommand(String &cmd) {
         stepperBase.targetStep = (long)round(val * stepsPerDeg);
         break;
 
-      case 'H': // Hombro NEMA 17
-        targetAngleHombro = invertShoulderMotion ? (180.0f - val) : val;
-        stepperHombroOpenLoop.targetStep = (long)round(targetAngleHombro * stepsPerDeg);
+      case 'H': // Hombro NEMA 17 (Lazo Cerrado)
+        targetAngleHombro = val;
+        stepperHombroOpenLoop.targetStep = (long)round(val * stepsPerDeg);
         break;
 
       case 'C': // Codo Servo 35kg (270°)
@@ -580,43 +621,63 @@ void setup() {
   Serial.begin(115200);
   delay(300);
 
-  // Configuración de pines de Steppers
+  // 1. Configuración de pines de Steppers
   pinMode(PIN_STEP_BASE, OUTPUT);
   pinMode(PIN_DIR_BASE, OUTPUT);
   pinMode(PIN_STEP_HOMBRO, OUTPUT);
   pinMode(PIN_DIR_HOMBRO, OUTPUT);
   pinMode(PIN_EN_STEPPERS, OUTPUT);
 
+  // ARRANQUE SEGURO: Los steppers comienzan DESENERGIZADOS durante la inicialización
   digitalWrite(PIN_STEP_BASE, LOW);
   digitalWrite(PIN_STEP_HOMBRO, LOW);
-  setSteppersEnabled(true);
+  setSteppersEnabled(false);
 
-  // Inicializar bus I2C secundario (Wire1) a 400 kHz
+  // 2. Inicializar bus I2C secundario (Wire1) a 400 kHz
   I2C_Hombro.begin(PIN_SDA_HOMBRO, PIN_SCL_HOMBRO, 400000);
   delay(50);
 
-  // Cargar calibración persistente de Home desde la memoria flash
+  // 3. Configurar filtro de silicio interno en el chip AS5600 (Slow Filter 16x + Histéresis 3 LSB)
+  configureAS5600SiliconFilter(I2C_Hombro);
+
+  // 4. Cargar calibración persistente de Home y sentido de giro desde memoria Flash (NVS)
   loadHomeOffsetFromNVS();
 
-  // Lectura inicial del sensor
-  updateHombroSensor();
+  // 5. Precalentamiento y cebado del filtro EMA con 20 lecturas consecutivas (200 ms)
+  // Garantiza que el ángulo medido esté completamente asentado antes de mover o retener el motor
+  for (int i = 0; i < 20; i++) {
+    updateHombroSensor();
+    delay(10);
+  }
+
+  // 6. Asignar postura objetivo inicial
   if (hombroMagStatus > 0) {
-    // ARRANQUE SEGURO: El objetivo inicial es el ángulo FÍSICO actual
-    // El motor NO se moverá ni un milímetro al encender la fuente
-    targetAngleHombro = hombroCalibratedDeg;
+    if (hombroHomeCalibrated) {
+      // Home ya calibrado previamente: el motor mantendrá 90.0° con retención
+      targetAngleHombro = 90.0f;
+    } else {
+      // Sin calibración previa: retiene la postura actual de reposo
+      targetAngleHombro = hombroCalibratedDeg;
+    }
     hombroInMotion = false;
-    Serial.print("[ARRANQUE SEGURO] AS5600 OK! Angulo actual: ");
+    closedLoopStepsSinceCheck = 0;
+    Serial.print("[ARRANQUE SEGURO] AS5600 OK! Angulo Real: ");
     Serial.print(hombroCalibratedDeg, 1);
-    Serial.print("° | Motor inmóvil en espera.");
+    Serial.print("° | Target: ");
+    Serial.print(targetAngleHombro, 1);
+    Serial.print("° | Iman: ");
+    if (hombroMagStatus == 1) Serial.println("OPTIMO (OK)");
+    else if (hombroMagStatus == 2) Serial.println("DEBIL");
+    else if (hombroMagStatus == 3) Serial.println("FUERTE");
   } else {
-    Serial.println("[ARRANQUE SEGURO] AS5600 no detectado. Motor inmóvil.");
+    Serial.println("[ARRANQUE SEGURO] AS5600 no detectado. Modo lazo abierto.");
     stepperHombroOpenLoop.currentStep = (long)round(90.0f * stepsPerDeg);
     stepperHombroOpenLoop.targetStep  = stepperHombroOpenLoop.currentStep;
     targetAngleHombro = 90.0f;
     hombroInMotion = false;
   }
 
-  // Asignar temporizadores y periodos para ESP32Servo
+  // 7. Configuración de Servomotores (ESP32PWM)
   ESP32PWM::allocateTimer(0);
   ESP32PWM::allocateTimer(1);
   ESP32PWM::allocateTimer(2);
@@ -638,11 +699,14 @@ void setup() {
   setServoRollPwm(90);
   setServoGripperPwm(35);
 
-  Serial.println("\nESP32: Pruebas_Brazo Listo con Watchdog Antidesbocamiento y Arranque Seguro.");
+  // 8. Habilitar Steppers únicamente al completar toda la inicialización
+  setSteppersEnabled(true);
+
+  Serial.println("ESP32: Pruebas_Brazo Listo con Lazo Cerrado Estable y Proteccion Antidesbocamiento.");
 }
 
 void loop() {
-  // 1. Control de motores con Watchdog activo
+  // 1. Control de motores (Lazo cerrado con histéresis y protección de seguridad)
   updateSteppers();
 
   // 2. Procesamiento serial de comandos
@@ -666,12 +730,10 @@ void loop() {
   if (nowMs - lastTelemetryMillis >= 100) {
     lastTelemetryMillis = nowMs;
     if (hombroMagStatus > 0) {
-      float dispDeg = invertShoulderMotion ? (180.0f - hombroCalibratedDeg) : hombroCalibratedDeg;
-      float dispTgt = invertShoulderMotion ? (180.0f - targetAngleHombro) : targetAngleHombro;
       Serial.print("TEL:H:");
-      Serial.print(dispDeg, 1);
+      Serial.print(hombroCalibratedDeg, 1);
       Serial.print(":T:");
-      Serial.print(dispTgt, 1);
+      Serial.print(targetAngleHombro, 1);
       Serial.print(":M:");
       Serial.println(hombroMagStatus);
     }

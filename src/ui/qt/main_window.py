@@ -352,6 +352,12 @@ class IndustrialPendantWindow(QMainWindow):
         btn_set_home.clicked.connect(self.set_current_as_home)
         l_calib.addWidget(btn_set_home)
 
+        # Botón para Invertir Dirección del Motor en Caliente
+        btn_inv_dir = QPushButton("🔄 Invertir Sentido Motor")
+        btn_inv_dir.setStyleSheet("font-size: 10px; padding: 4px;")
+        btn_inv_dir.clicked.connect(self.invert_hombro_dir)
+        l_calib.addWidget(btn_inv_dir)
+
         l_joints.addWidget(card_calib)
 
         l_joints.addStretch()
@@ -1122,7 +1128,8 @@ class IndustrialPendantWindow(QMainWindow):
                     self.btn_hw_connect.setText("🔌 Desconectar HW")
                     self.btn_hw_connect.setStyleSheet("background-color: #22C55E; color: #141211; border: 1px solid #22C55E; border-radius: 14px; padding: 4px 14px; font-weight: bold; font-size: 11px;")
                     for k, val in self.servos.items():
-                        self.send_servo_command(k, val)
+                        if k != 'H':  # El hombro mantiene su postura actual segura hasta comando explícito
+                            self.send_servo_command(k, val)
                 else:
                     QMessageBox.critical(self, "Error Serial", f"No se pudo conectar a {SERIAL_PORT}.")
             except Exception as e:
@@ -1202,6 +1209,12 @@ class IndustrialPendantWindow(QMainWindow):
             self.joint_labels['H'].setText("90°")
         self.update_robot_state()
         QMessageBox.information(self, "Home Guardado", "¡La posición física actual del hombro ha sido fijada como 90° Home y guardada permanentemente en la memoria flash (NVS) del ESP32!")
+
+    def invert_hombro_dir(self):
+        """Invierte la dirección del motor del hombro en el firmware ESP32."""
+        if self.is_hardware_connected and self.serial_manager:
+            self.serial_manager.send_raw("INV_DIR\n")
+            QMessageBox.information(self, "Sentido Invertido", "Se ha invertido el sentido de giro del motor del hombro en el ESP32.")
 
     def poll_serial_telemetry(self):
         """Lee líneas de telemetría periódicas del ESP32 sin bloquear."""

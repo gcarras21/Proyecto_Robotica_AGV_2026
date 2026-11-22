@@ -46,9 +46,10 @@
 
 // --- SENTIDO DE GIRO ---
 #define DIR_INVERT_BASE    false
-// Con DIR del AS5600 conectado a GND, dirInvertHombro en false invierte el sentido de giro del motor
-bool dirInvertHombro      = false;  
-bool invertSensorHombro   = false; 
+// dirInvertHombro en true asegura la estabilidad del lazo cerrado (retroalimentación negativa / retorno a Home)
+bool dirInvertHombro          = true;  
+bool invertShoulderMotion     = true; // Invierte el sentido del mando: Subir (<90°) sube el brazo, Bajar (>90°) lo baja
+bool invertSensorHombro       = false; 
 
 // --- SERVOMOTORES ---
 #define PIN_SERVO_CODO    18  // Servo 35 kg (270°)
@@ -109,7 +110,7 @@ struct StepperAxis {
 };
 
 StepperAxis stepperBase   = {PIN_STEP_BASE,   PIN_DIR_BASE,   DIR_INVERT_BASE,   0, 0, 0, 0};
-StepperAxis stepperHombroOpenLoop = {PIN_STEP_HOMBRO, PIN_DIR_HOMBRO, true, 2400, 2400, 0, 0};
+StepperAxis stepperHombroOpenLoop = {PIN_STEP_HOMBRO, PIN_DIR_HOMBRO, false, 2400, 2400, 0, 0};
 
 unsigned long lastHombroStepMicros = 0;
 unsigned long lastSensorReadMicros = 0;
@@ -346,10 +347,10 @@ void updateClosedLoopHombro() {
       float deltaAngle = abs(hombroCalibratedDeg - lastCheckAngle);
       if (deltaAngle < 0.10f) {
         stallDetectionCount++;
-        if (stallDetectionCount >= 3) { // 75 pasos sin cambio en sensor
+        if (stallDetectionCount >= 4) { // 100 pasos sin cambio en sensor
           hombroInMotion = false;
-          targetAngleHombro = hombroCalibratedDeg;
-          Serial.println("[WATCHDOG ALERTA] Sensor no detecta movimiento tras 75 pasos. Paro de emergencia activado.");
+          // NO sobreescribir targetAngleHombro para no borrar el Home del usuario
+          Serial.println("[WATCHDOG ALERTA] Sensor no detecta movimiento. Pausa de seguridad.");
           return;
         }
       } else {
@@ -483,9 +484,9 @@ void processCommand(String &cmd) {
     return;
   }
   if (cmd == "INV_DIR:1" || cmd == "INV_DIR") {
-    dirInvertHombro = !dirInvertHombro;
-    Serial.print("OK:INVERT_MOTOR_DIR=");
-    Serial.println(dirInvertHombro ? "TRUE" : "FALSE");
+    invertShoulderMotion = !invertShoulderMotion;
+    Serial.print("OK:INVERT_SHOULDER_MOTION=");
+    Serial.println(invertShoulderMotion ? "TRUE" : "FALSE");
     return;
   }
 
@@ -512,9 +513,10 @@ void processCommand(String &cmd) {
   // 7. Ajuste Fino en Grados: JOG_DEG:H:<delta>
   if (cmd.startsWith("JOG_DEG:H:")) {
     float delta = cmd.substring(10).toFloat();
-    targetAngleHombro = constrain(targetAngleHombro + delta, 0.0f, 180.0f);
+    float effDelta = invertShoulderMotion ? -delta : delta;
+    targetAngleHombro = constrain(targetAngleHombro + effDelta, 0.0f, 180.0f);
     Serial.print("OK:JOG_DEG:H:TARGET=");
-    Serial.println(targetAngleHombro, 2);
+    Serial.println(invertShoulderMotion ? (180.0f - targetAngleHombro) : targetAngleHombro, 2);
     return;
   }
 
@@ -542,8 +544,8 @@ void processCommand(String &cmd) {
         break;
 
       case 'H': // Hombro NEMA 17
-        targetAngleHombro = val;
-        stepperHombroOpenLoop.targetStep = (long)round(val * stepsPerDeg);
+        targetAngleHombro = invertShoulderMotion ? (180.0f - val) : val;
+        stepperHombroOpenLoop.targetStep = (long)round(targetAngleHombro * stepsPerDeg);
         break;
 
       case 'C': // Codo Servo 35kg (270°)
@@ -664,10 +666,12 @@ void loop() {
   if (nowMs - lastTelemetryMillis >= 100) {
     lastTelemetryMillis = nowMs;
     if (hombroMagStatus > 0) {
+      float dispDeg = invertShoulderMotion ? (180.0f - hombroCalibratedDeg) : hombroCalibratedDeg;
+      float dispTgt = invertShoulderMotion ? (180.0f - targetAngleHombro) : targetAngleHombro;
       Serial.print("TEL:H:");
-      Serial.print(hombroCalibratedDeg, 1);
+      Serial.print(dispDeg, 1);
       Serial.print(":T:");
-      Serial.print(targetAngleHombro, 1);
+      Serial.print(dispTgt, 1);
       Serial.print(":M:");
       Serial.println(hombroMagStatus);
     }

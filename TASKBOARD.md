@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Restaurar estabilidad de lazo cerrado en Home y corregir sentido cinemático de hombro | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-21 |
 | Gabriel | Invertir unicamente el sentido de giro del motor del hombro | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-21 |
 | Gabriel | Revertir ultimo cambio danado a commit 08452fb | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-21 |
 | Gabriel | Invertir sentido de movimiento de hombro en lazo cerrado AS5600 con persistencia NVS | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-21 |

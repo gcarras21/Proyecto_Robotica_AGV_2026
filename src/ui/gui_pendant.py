@@ -707,8 +707,9 @@ La cinemática usa Ángulos Matemáticos (q).
             if dpad_left or dpad_right:
                 y_val = self.servos['Y'].get()
                 step = 3
-                if dpad_left: y_val = max(0, y_val + step)
-                if dpad_right: y_val = min(180, y_val - step)
+                # D-Pad: Izquierda baja a 0° (Giro Izq), Derecha sube a 180° (Giro Der)
+                if dpad_left: y_val = max(0, y_val - step)
+                if dpad_right: y_val = min(180, y_val + step)
                 if y_val != self.servos['Y'].get():
                     self.servos['Y'].set(y_val)
                     if 'Y' in self.slider_labels:

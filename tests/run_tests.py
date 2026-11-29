@@ -105,5 +105,25 @@ class TestRoboticsStack(unittest.TestCase):
         allowed = dual.arm_set_joints(90, 45, 60)
         self.assertTrue(allowed)
 
+    def test_servo_roll_calibration(self):
+        import numpy as np
+        from config import SERVO_CALIBRATION
+        
+        calib_y = SERVO_CALIBRATION['Y']
+        sim_pts = [p[0] for p in calib_y['points']]
+        pwm_pts = [p[1] for p in calib_y['points']]
+        
+        # 0° Izquierda -> PWM 0
+        pwm_0 = float(np.interp(0, sim_pts, pwm_pts))
+        self.assertEqual(int(round(pwm_0)), 0)
+        
+        # 90° Centro -> PWM 90
+        pwm_90 = float(np.interp(90, sim_pts, pwm_pts))
+        self.assertEqual(int(round(pwm_90)), 90)
+        
+        # 180° Derecha -> PWM 160
+        pwm_180 = float(np.interp(180, sim_pts, pwm_pts))
+        self.assertEqual(int(round(pwm_180)), 160)
+
 if __name__ == "__main__":
     unittest.main()

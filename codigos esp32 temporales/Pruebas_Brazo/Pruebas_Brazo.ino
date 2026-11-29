@@ -697,9 +697,9 @@ void setup() {
   servoRoll.attach(PIN_SERVO_ROLL, 500, 2500);
   servoGripper.attach(PIN_SERVO_GRIPPER, 500, 2500);
 
-  // Postura inicial Home de los servos
+  // Postura inicial Home de los servos (Calibración 3 Puntos: Codo 0°, Pitch 90°, Roll 90°, Gripper 35°)
   setServoCodoPwm(0);
-  setServoPitchPwm(16);
+  setServoPitchPwm(90);
   setServoRollPwm(90);
   setServoGripperPwm(35);
 

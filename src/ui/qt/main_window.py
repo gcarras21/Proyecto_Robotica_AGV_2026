@@ -323,6 +323,10 @@ class IndustrialPendantWindow(QMainWindow):
             slider.setRange(min_val, max_val)
             slider.setValue(default_val)
 
+            if k == 'Y':
+                lbl.setToolTip("Muñeca Roll: 0° Izquierda | 90° Centro | 180° Derecha")
+                slider.setToolTip("Muñeca Roll: 0° Izquierda | 90° Centro Nivelado | 180° Derecha")
+
             val_lbl = QLabel(f"{default_val}°")
             val_lbl.setFixedWidth(50)
             val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -1116,7 +1120,7 @@ class IndustrialPendantWindow(QMainWindow):
                 self.send_servo_command('Y', y_val)
                 self.update_robot_state()
 
-        self.lbl_m2_dpad.setText(f"[ D-Pad ] Pitch: {self.target_pitch:.1f}° | Roll: {self.servos['Y']}°")
+        self.lbl_m2_dpad.setText(f"[ D-Pad ] Pitch: {self.target_pitch:.1f}° | Roll: {self.servos['Y']}° (Izq 0° / Der 180°)")
 
     @pyqtSlot(bool)
     def on_arm_auth_changed(self, authorized):
@@ -1230,9 +1234,9 @@ class IndustrialPendantWindow(QMainWindow):
             self.btn_hw_connect.setText("🔌 Conectar Hardware")
             self.btn_hw_connect.setStyleSheet("background-color: #2C2623; color: #FBF7F5; border: 1px solid #3D352F; border-radius: 14px; padding: 4px 14px; font-weight: bold; font-size: 11px;")
 
-    def set_preset_pose(self, h, c, p):
-        """Mueve de forma coordinada Hombro, Codo y Pitch a una postura clave de calibración."""
-        targets = {'H': h, 'C': c, 'P': p}
+    def set_preset_pose(self, h, c, p, y=90):
+        """Mueve de forma coordinada Hombro, Codo, Pitch y Roll a una postura clave de calibración (Roll centrado en 90°)."""
+        targets = {'H': h, 'C': c, 'P': p, 'Y': y}
         for k, v in targets.items():
             self.servos[k] = v
             self.joint_sliders[k].blockSignals(True)

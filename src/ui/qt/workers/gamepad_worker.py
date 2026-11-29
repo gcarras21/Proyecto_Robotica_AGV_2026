@@ -183,7 +183,8 @@ class GamepadWorker(QThread):
                                 dp_right = btns2.get('DPAD_RIGHT', False)
 
                                 d_pitch = (2 if dp_up else 0) - (2 if dp_down else 0)
-                                d_yaw = (3 if dp_left else 0) - (3 if dp_right else 0)
+                                # D-Pad: Izquierda baja a 0° (Giro Izq), Derecha sube a 180° (Giro Der)
+                                d_yaw = (3 if dp_right else 0) - (3 if dp_left else 0)
                                 if d_pitch != 0 or d_yaw != 0:
                                     self._last_dpad_time = now_t
                                     self.arm_wrist_cmd.emit(d_pitch, d_yaw)

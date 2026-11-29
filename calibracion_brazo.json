@@ -1,0 +1,42 @@
+{
+    "trims": {
+        "codo": 0,
+        "pitch": 0,
+        "roll": 0,
+        "gripper": 0
+    },
+    "gripper_limits": {
+        "closed_deg": 35,
+        "open_deg": 120
+    },
+    "stepper_steps_per_deg": {
+        "base": 26.6667,
+        "hombro": 26.6667
+    },
+    "stepper_microstepping": {
+        "base": "16x",
+        "hombro": "16x"
+    },
+    "encoder_inverted": {
+        "base": false,
+        "hombro": false
+    },
+    "codo_calibration_3pt": {
+        "pwm_90": 0,
+        "pwm_180": 132,
+        "pwm_270": 270,
+        "is_calibrated": true
+    },
+    "pitch_calibration_3pt": {
+        "pwm_0": 0,
+        "pwm_90": 90,
+        "pwm_180": 180,
+        "is_calibrated": true
+    },
+    "roll_calibration_3pt": {
+        "pwm_0": 0,
+        "pwm_90": 90,
+        "pwm_180": 160,
+        "is_calibrated": true
+    }
+}

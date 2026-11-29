@@ -1,3 +1,6 @@
+import os
+import json
+
 # Configuración Global del Brazo Robótico
 
 # --- Comunicación Serial ---
@@ -20,26 +23,29 @@ JOINT_LIMITS = {
 
 # --- Calibración Sim-to-Real de Servomotores ---
 # Mapeo por interpolación lineal por tramos: { motor_id: { 'points': [(sim_deg, hw_pwm)], 'min_pwm': int, 'max_pwm': int } }
-# Calibrado a partir de las posturas reales validadas físicamente en banco:
+# Calibrado a partir de la tabla y calibracion_brazo.json (3 puntos 0°, 90°, 180°):
 SERVO_CALIBRATION = {
     'C': {  # Codo (Servo 35kg 270°)
-        # 0° (Gemelo Arriba) -> PWM 46 (Foto 1)
-        # 90° (Gemelo Recto Horizontal) -> PWM 136 (Foto 2)
-        # 180° (Gemelo Abajo Vertical) -> PWM 226 (Foto 3 real)
-        'points': [(0, 46), (90, 136), (180, 226)],
+        # 0° (Gemelo Arriba) -> PWM 0
+        # 90° (Gemelo Recto Horizontal) -> PWM 132
+        # 180° (Gemelo Abajo Vertical) -> PWM 270
+        'points': [(0, 0), (90, 132), (180, 270)],
         'min_pwm': 0,
         'max_pwm': 270
     },
     'P': {  # Muñeca Pitch (Servo 180°)
-        # 0° (Gemelo Arriba) -> PWM 106 (Foto 5)
-        # 90° (Gemelo Recto al Frente) -> PWM 16 (Foto 4)
-        # 180° (Gemelo Abajo hacia el suelo) -> PWM 135
-        'points': [(0, 106), (90, 16), (180, 135)],
+        # 0° (Gemelo Arriba) -> PWM 0
+        # 90° (Gemelo Recto al Frente) -> PWM 90
+        # 180° (Gemelo Abajo hacia el suelo) -> PWM 180
+        'points': [(0, 0), (90, 90), (180, 180)],
         'min_pwm': 0,
         'max_pwm': 180
     },
     'Y': {  # Muñeca Roll (Servo 180°)
-        'points': [(0, 0), (90, 90), (180, 180)],
+        # 0° (Giro Izq) -> PWM 0
+        # 90° (Centro) -> PWM 90
+        # 180° (Giro Der) -> PWM 160 (Límite mecánico)
+        'points': [(0, 0), (90, 90), (180, 160)],
         'min_pwm': 0,
         'max_pwm': 180
     },
@@ -49,6 +55,42 @@ SERVO_CALIBRATION = {
         'max_pwm': 120
     }
 }
+
+# Carga automática desde calibracion_brazo.json si existe en el proyecto
+_calib_file = os.path.join(os.path.dirname(__file__), 'calibracion_brazo.json')
+if os.path.exists(_calib_file):
+    try:
+        with open(_calib_file, 'r', encoding='utf-8') as _f:
+            _data = json.load(_f)
+            if "codo_calibration_3pt" in _data:
+                _c = _data["codo_calibration_3pt"]
+                SERVO_CALIBRATION['C']['points'] = [
+                    (0, _c.get("pwm_90", 0)),      # 0° en gemelo = Arriba
+                    (90, _c.get("pwm_180", 132)),  # 90° en gemelo = Recto
+                    (180, _c.get("pwm_270", 270))  # 180° en gemelo = Abajo
+                ]
+            if "pitch_calibration_3pt" in _data:
+                _p = _data["pitch_calibration_3pt"]
+                SERVO_CALIBRATION['P']['points'] = [
+                    (0, _p.get("pwm_0", 0)),
+                    (90, _p.get("pwm_90", 90)),
+                    (180, _p.get("pwm_180", 180))
+                ]
+            if "roll_calibration_3pt" in _data:
+                _y = _data["roll_calibration_3pt"]
+                SERVO_CALIBRATION['Y']['points'] = [
+                    (0, _y.get("pwm_0", 0)),
+                    (90, _y.get("pwm_90", 90)),
+                    (180, _y.get("pwm_180", 160))
+                ]
+            if "gripper_limits" in _data:
+                _g = _data["gripper_limits"]
+                SERVO_CALIBRATION['G']['points'] = [
+                    (_g.get("closed_deg", 35), _g.get("closed_deg", 35)),
+                    (_g.get("open_deg", 120), _g.get("open_deg", 120))
+                ]
+    except Exception as _e:
+        pass
 
 # --- Offsets de Visión Artificial ---
 # Si la garra no agarra exactamente en el centro del objeto detectado (se va de lado o muy atrás/adelante),

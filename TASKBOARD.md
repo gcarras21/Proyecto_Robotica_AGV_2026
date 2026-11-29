@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Integrar calibracion 3 puntos de servos desde calibracion_brazo.json | `config.py`, `calibracion_brazo.json` | 2026-11-28 |
 | Gabriel | Calibracion Sim-to-Real codo y estabilizacion lazo cerrado hombro | `config.py`, `src/ui/qt/main_window.py`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-22 |
 | Gabriel | Eliminar auto-inversion del watchdog y estabilizar lazo cerrado hombro con filtro reforzado | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-21 |
 | Gabriel | Selector dinamico de puertos COM en interfaz y actualizacion config.py | `config.py`, `src/ui/qt/main_window.py` | 2026-11-21 |

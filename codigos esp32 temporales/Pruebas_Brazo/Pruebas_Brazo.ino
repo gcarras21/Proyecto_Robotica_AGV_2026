@@ -11,6 +11,17 @@
 #include <ESP32Servo.h>
 #include <Preferences.h>
 #include "shoulder_feedback.h"
+#include "espnow_protocol.h"
+
+// ==========================================
+// TRANSPORTE INALÁMBRICO Y PUENTE UART PCB
+// ==========================================
+#define ENABLE_DIRECT_ESPNOW 1   // 1 = Enlace directo Maestro <-> Brazo por ESP-NOW (mientras no montan el AGV)
+#define ENABLE_UART_BRIDGE   0   // 1 = Habilitar UART2 (RX2/TX2) cuando confirmen pines del segundo ESP32 AGV
+#define USE_UNICAST_MAC      0   // 0 = Broadcast FF:FF:FF:FF:FF:FF (sin MACs), 1 = MAC fija del Maestro
+#define PIN_UART_RX2        16
+#define PIN_UART_TX2        17
+#define UART_BRIDGE_BAUD 115200
 
 // ==========================================
 // ASIGNACIÓN DE PINES (ESP32)
@@ -472,6 +483,78 @@ void setServoGripperPwm(int pwmVal) {
 }
 
 // ==========================================
+// TRANSPORTE ESP-NOW / UART / SERIAL
+// ==========================================
+const uint8_t kBroadcastMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+// Opcional si activas USE_UNICAST_MAC = 1: coloca aquí la MAC real impresa por Maestro_ESPNow
+const uint8_t kMasterMac[6]    = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+const uint8_t *kEspNowPeerMac  = (USE_UNICAST_MAC ? kMasterMac : kBroadcastMac);
+
+espnow_proto::RxQueue<24> armEspNowRxQueue;
+uint16_t armEspNowTxSeq = 0;
+bool hasLastEspNowRx = false;
+uint8_t lastEspNowSrc = 0;
+uint16_t lastEspNowSeq = 0;
+unsigned long lastEspNowRxMs = 0;
+#if ENABLE_UART_BRIDGE
+String uartBridgeBuffer = "";
+#endif
+
+#if ENABLE_DIRECT_ESPNOW
+#if defined(ESP_ARDUINO_VERSION) && ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
+void onArmEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *incomingData, int len) {
+  (void)info;
+#else
+void onArmEspNowRecv(const uint8_t *mac, const uint8_t *incomingData, int len) {
+  (void)mac;
+#endif
+  espnow_proto::Packet pkt;
+  if (!espnow_proto::isValidPacket(incomingData, len, pkt)) {
+    return;
+  }
+  if (pkt.src_id == espnow_proto::kNodeArm) {
+    return;
+  }
+  if (pkt.dst_id != espnow_proto::kNodeArm && pkt.dst_id != espnow_proto::kNodeBroadcast) {
+    return;
+  }
+  armEspNowRxQueue.push(pkt);
+}
+
+bool isDuplicateEspNowPacket(const espnow_proto::Packet &pkt, unsigned long nowMs) {
+  if (hasLastEspNowRx &&
+      pkt.src_id == lastEspNowSrc &&
+      pkt.seq == lastEspNowSeq &&
+      (uint32_t)(nowMs - lastEspNowRxMs) < 500UL) {
+    return true;
+  }
+  hasLastEspNowRx = true;
+  lastEspNowSrc = pkt.src_id;
+  lastEspNowSeq = pkt.seq;
+  lastEspNowRxMs = nowMs;
+  return false;
+}
+#endif
+
+void emitLine(const String &line, uint8_t msgType = espnow_proto::kMsgRespLine) {
+  Serial.println(line);
+#if ENABLE_UART_BRIDGE
+  Serial2.println(line);
+#endif
+#if ENABLE_DIRECT_ESPNOW
+  espnow_proto::Packet pkt = espnow_proto::makePacket(
+      espnow_proto::kNodeArm,
+      USE_UNICAST_MAC ? espnow_proto::kNodeMaster : espnow_proto::kNodeBroadcast,
+      msgType,
+      ++armEspNowTxSeq,
+      line.c_str());
+  esp_now_send(kEspNowPeerMac, reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt));
+#else
+  (void)msgType;
+#endif
+}
+
+// ==========================================
 // PARSER DE COMANDOS SERIALES
 // ==========================================
 
@@ -481,26 +564,29 @@ void processCommand(String &cmd) {
 
   // 1. Diagnóstico PING
   if (cmd == "PING") {
-    Serial.println("PONG");
+    emitLine("PONG");
     return;
   }
 
   // 2. Diagnóstico del Sensor AS5600
   if (cmd == "ENC" || cmd == "STATUS") {
     updateHombroSensor();
-    Serial.print("ENC:HOMBRO:RAW:");
-    Serial.print(hombroRawDeg, 2);
-    Serial.print(":CALIB:");
-    Serial.print(hombroCalibratedDeg, 2);
-    Serial.print(":TARGET:");
-    Serial.print(targetAngleHombro, 2);
-    Serial.print(":DIR_INV:");
-    Serial.print(dirInvertHombro ? "1" : "0");
-    Serial.print(":MAG_STAT:");
-    if (hombroMagStatus == 1) Serial.println("OK");
-    else if (hombroMagStatus == 2) Serial.println("DEBIL");
-    else if (hombroMagStatus == 3) Serial.println("FUERTE");
-    else Serial.println("SIN IMAN / I2C DESC");
+    const char *magLabel = "SIN IMAN / I2C DESC";
+    if (hombroMagStatus == 1) magLabel = "OK";
+    else if (hombroMagStatus == 2) magLabel = "DEBIL";
+    else if (hombroMagStatus == 3) magLabel = "FUERTE";
+
+    String line = "ENC:HOMBRO:RAW:";
+    line += String(hombroRawDeg, 2);
+    line += ":CALIB:";
+    line += String(hombroCalibratedDeg, 2);
+    line += ":TARGET:";
+    line += String(targetAngleHombro, 2);
+    line += ":DIR_INV:";
+    line += (dirInvertHombro ? "1" : "0");
+    line += ":MAG_STAT:";
+    line += magLabel;
+    emitLine(line);
     return;
   }
 
@@ -512,7 +598,7 @@ void processCommand(String &cmd) {
       delay(5);
     }
     if (!hombroFeedback.initialized()) {
-      Serial.println("ERR:HOME:SENSOR_NOT_READY");
+      emitLine("ERR:HOME:SENSOR_NOT_READY");
       return;
     }
     const float newOffset = invertSensorHombro
@@ -528,7 +614,7 @@ void processCommand(String &cmd) {
     lastHombroStopMillis = millis();
     closedLoopStepsSinceCheck = stallDetectionCount = 0;
     hombroFeedback.rearm(millis());
-    Serial.println("OK:HOME_SAVED_NVS:90.0");
+    emitLine("OK:HOME_SAVED_NVS:90.0");
     return;
   }
 
@@ -538,14 +624,14 @@ void processCommand(String &cmd) {
     hombroRunStepCount = 0;
     closedLoopStepsSinceCheck = stallDetectionCount = 0;
     stepperHombroOpenLoop.targetStep = (long)round(targetAngleHombro * stepsPerDeg);
-    Serial.println("OK:REARM_H");
+    emitLine("OK:REARM_H");
     return;
   }
 
   // 4. Inversión de Sentido en Tándem (Mantiene siempre lazo cerrado estable)
   if (cmd == "INV_DIR:1" || cmd == "INV_DIR") {
     if (steppersEnabled || !hombroFeedback.initialized()) {
-      Serial.println("ERR:INV_DIR:DISABLE_STEPPERS_AND_CHECK_SENSOR");
+      emitLine("ERR:INV_DIR:DISABLE_STEPPERS_AND_CHECK_SENSOR");
       return;
     }
     dirInvertHombro = !dirInvertHombro;
@@ -564,8 +650,7 @@ void processCommand(String &cmd) {
     targetAngleHombro = hombroCalibratedDeg;
     stepperHombroOpenLoop.currentStep = (long)round(hombroCalibratedDeg * stepsPerDeg);
     stepperHombroOpenLoop.targetStep = stepperHombroOpenLoop.currentStep;
-    Serial.print("OK:INVERT_DIR=");
-    Serial.println(dirInvertHombro ? "INVERTIDO" : "NORMAL");
+    emitLine(String("OK:INVERT_DIR=") + (dirInvertHombro ? "INVERTIDO" : "NORMAL"));
     return;
   }
 
@@ -576,7 +661,7 @@ void processCommand(String &cmd) {
     targetAngleHombro = hombroCalibratedDeg;
     hombroInMotion = false;
     hombroRunStepCount = 0;
-    Serial.println("OK:STOP");
+    emitLine("OK:STOP");
     return;
   }
 
@@ -588,7 +673,7 @@ void processCommand(String &cmd) {
       hombroInMotion = false;
       hombroRunStepCount = 0;
     }
-    Serial.println(String("OK:STEP_EN:") + val);
+    emitLine(String("OK:STEP_EN:") + val);
     return;
   }
 
@@ -600,25 +685,24 @@ void processCommand(String &cmd) {
     targetAngleHombro = constrain(targetAngleHombro + delta, 0.0f, 180.0f);
     stepperHombroOpenLoop.targetStep = (long)round(targetAngleHombro * stepsPerDeg);
     hombroNewTargetPending = true;
-    Serial.print("OK:JOG_DEG:H:TARGET=");
-    Serial.println(targetAngleHombro, 2);
+    emitLine(String("OK:JOG_DEG:H:TARGET=") + String(targetAngleHombro, 2));
     return;
   }
 
   // 8. Modos de pasos
   if (cmd == "STEP_MODE:1X") {
     stepsPerDeg = 1.6667f;
-    Serial.println("OK:STEP_MODE:1X");
+    emitLine("OK:STEP_MODE:1X");
     return;
   }
   if (cmd == "STEP_MODE:8X") {
     stepsPerDeg = 13.3333f;
-    Serial.println("OK:STEP_MODE:8X");
+    emitLine("OK:STEP_MODE:8X");
     return;
   }
   if (cmd == "STEP_MODE:16X") {
     stepsPerDeg = 26.6667f;
-    Serial.println("OK:STEP_MODE:16X");
+    emitLine("OK:STEP_MODE:16X");
     return;
   }
 
@@ -744,43 +828,89 @@ void setup() {
   // 8. Habilitar Steppers únicamente al completar toda la inicialización
   setSteppersEnabled(true);
 
+#if ENABLE_UART_BRIDGE
+  uartBridgeBuffer.reserve(espnow_proto::kMaxPayload + 16);
+  Serial2.begin(UART_BRIDGE_BAUD, SERIAL_8N1, PIN_UART_RX2, PIN_UART_TX2);
+  Serial.println("[UART2] Puente interno RX/TX listo.");
+#endif
+
+#if ENABLE_DIRECT_ESPNOW
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  espnow_proto::lockChannel(espnow_proto::kChannel);
+  if (esp_now_init() == ESP_OK) {
+    esp_now_register_recv_cb(onArmEspNowRecv);
+    if (espnow_proto::ensurePeer(kEspNowPeerMac, espnow_proto::kChannel)) {
+      Serial.print("[ESPNOW] Brazo listo | MAC=");
+      Serial.print(WiFi.macAddress());
+      Serial.print(" | Canal=");
+      Serial.println(espnow_proto::kChannel);
+    } else {
+      Serial.println("[ESPNOW WARN] No se pudo registrar peer Maestro.");
+    }
+  } else {
+    Serial.println("[ESPNOW WARN] Falló esp_now_init(); operando por Serial.");
+  }
+#endif
+
+  serialBuffer.reserve(espnow_proto::kMaxPayload + 16);
   Serial.println("ESP32: Pruebas_Brazo Listo con Lazo Cerrado Estable y Proteccion Antidesbocamiento.");
+}
+
+void drainStreamLines(Stream &port, String &buffer) {
+  while (port.available() > 0) {
+    char c = static_cast<char>(port.read());
+    if (c == '\n' || c == '\r') {
+      if (buffer.length() > 0) {
+        processCommand(buffer);
+        buffer = "";
+      }
+    } else if (buffer.length() < espnow_proto::kMaxPayload - 1) {
+      buffer += c;
+    }
+  }
 }
 
 void loop() {
   // 1. Control de motores (Lazo cerrado con histéresis y respaldo en lazo abierto)
   updateSteppers();
 
-  // 2. Procesamiento serial de comandos (sin alterar frecuencia fija de muestreo)
-  while (Serial.available() > 0) {
-    char c = (char)Serial.read();
-    if (c == '\n' || c == '\r') {
-      if (serialBuffer.length() > 0) {
-        processCommand(serialBuffer);
-        serialBuffer = "";
-      }
-    } else {
-      if (serialBuffer.length() < 64) {
-        serialBuffer += c;
-      }
-    }
-  }
+  // 2. Comandos por USB Serial y UART interno (no bloqueante)
+  drainStreamLines(Serial, serialBuffer);
+#if ENABLE_UART_BRIDGE
+  drainStreamLines(Serial2, uartBridgeBuffer);
+#endif
 
-  // 3. Telemetría periódica hacia la PC cada 100 ms (10 Hz)
+  // 3. Comandos recibidos por ESP-NOW (desencolados en Core 1)
+#if ENABLE_DIRECT_ESPNOW
+  espnow_proto::Packet pkt;
+  int drained = 0;
+  while (drained < 4 && armEspNowRxQueue.pop(pkt)) {
+    drained++;
+    if (pkt.msg_type == espnow_proto::kMsgCmdLine && !isDuplicateEspNowPacket(pkt, millis())) {
+      String cmd(pkt.payload);
+      processCommand(cmd);
+    }
+    updateSteppers();
+  }
+#endif
+
+  // 4. Telemetría periódica hacia la PC cada 100 ms (10 Hz)
   unsigned long nowMs = millis();
   if (nowMs - lastTelemetryMillis >= 100) {
     lastTelemetryMillis = nowMs;
-    Serial.print("TEL:H:");
-    Serial.print(hombroCalibratedDeg, 2);
-    Serial.print(":T:");
-    Serial.print(targetAngleHombro, 2);
-    Serial.print(":M:");
-    Serial.print(hombroMagStatus);
-    Serial.print(":VALID:");
-    Serial.print(hombroFeedback.ready(nowMs) ? "1" : "0");
-    Serial.print(":FAULT:");
-    Serial.print(shoulder::faultName(hombroFeedback.fault()));
-    Serial.print(":CALIB:");
-    Serial.println(hombroHomeCalibrated ? "1" : "0");
+    String tel = "TEL:H:";
+    tel += String(hombroCalibratedDeg, 2);
+    tel += ":T:";
+    tel += String(targetAngleHombro, 2);
+    tel += ":M:";
+    tel += String(hombroMagStatus);
+    tel += ":VALID:";
+    tel += (hombroFeedback.ready(nowMs) ? "1" : "0");
+    tel += ":FAULT:";
+    tel += shoulder::faultName(hombroFeedback.fault());
+    tel += ":CALIB:";
+    tel += (hombroHomeCalibrated ? "1" : "0");
+    emitLine(tel, espnow_proto::kMsgTelLine);
   }
 }

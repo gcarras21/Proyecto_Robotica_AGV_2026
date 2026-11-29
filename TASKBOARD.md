@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Implementar comunicacion ESP-NOW bidireccional entre Maestro_ESPNow y Pruebas_Brazo | `codigos esp32 temporales/Maestro_ESPNow/espnow_protocol.h`, `codigos esp32 temporales/Maestro_ESPNow/Maestro_ESPNow.ino`, `codigos esp32 temporales/Pruebas_Brazo/espnow_protocol.h`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-29 |
 | Gabriel | Adaptar firmware a micropasos 1/8, rampa suave en hombro y lectura 0x0E AS5600 | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-29 |
 | Gabriel | Estabilizar filtro AS5600 del hombro y quitar bloqueo por desconexion para respetar cinematica | `codigos esp32 temporales/Pruebas_Brazo/shoulder_feedback.h`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino`, `src/ui/qt/main_window.py`, `tests/firmware/test_shoulder_feedback.cpp`, `tests/test_manual_control.py` | 2026-11-29 |
 | Gabriel | Filtro antioscilacion reforzado AS5600 y auto-recuperacion en senal debil sin bloqueo por rearme | `codigos esp32 temporales/Pruebas_Brazo/shoulder_feedback.h`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino`, `tests/firmware/test_shoulder_feedback.cpp` | 2026-11-29 |

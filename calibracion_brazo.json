@@ -28,9 +28,9 @@
         "is_calibrated": true
     },
     "pitch_calibration_3pt": {
-        "pwm_0": 0,
+        "pwm_0": 180,
         "pwm_90": 90,
-        "pwm_180": 180,
+        "pwm_180": 0,
         "is_calibrated": true
     },
     "roll_calibration_3pt": {

@@ -244,7 +244,7 @@ def test_buttons_are_edges_and_not_replayed_after_permission(pad):
 def test_sticks_dpad_and_rearm_neutral_gate(pad):
     worker, device = pad
     moves, wrist = [], []
-    worker.arm_cartesian_cmd.connect(lambda *q: moves.append(q))
+    worker.arm_jog_cmd.connect(lambda *q: moves.append(q))
     worker.arm_wrist_cmd.connect(lambda *q: wrist.append(q))
     device.data[1]['thumbs'] = ((0.5,1),(0,1))
     device.data[1]['buttons'] = {'DPAD_UP': True, 'DPAD_RIGHT': True}
@@ -263,7 +263,7 @@ def test_sticks_dpad_and_rearm_neutral_gate(pad):
     device.data[1]['thumbs'] = ((1,0),(0,0))
     worker._last_ik_time = 0
     worker.poll_once()
-    assert moves[-1] == (0,-4.5,0)
+    assert moves[-1] == (0,-1.5,0)
 
 
 @pytest.fixture
@@ -335,3 +335,73 @@ def test_legacy_driver_error_keeps_polling(legacy):
     harness.xbox_loop()
     harness.drive_agv.assert_called_once_with(0.0, 0.0)
     harness.after.assert_called_once_with(33, harness.xbox_loop)
+
+
+def test_base_stick_crosses_center_in_both_directions(window):
+    window._apply_joint_values({'B':60})
+    before = [window.servos[k] for k in ('H','C','P')]
+    for _ in range(80):
+        window.on_arm_jog_cmd(0,-1.5,0)
+    assert window.servos['B'] == pytest.approx(-60)
+    assert window.viewport_main.points[-1][1] < 0
+    for _ in range(80):
+        window.on_arm_jog_cmd(0,1.5,0)
+    assert window.servos['B'] == pytest.approx(60)
+    assert window.viewport_main.points[-1][1] > 0
+    assert [window.servos[k] for k in ('H','C','P')] == before
+
+
+def test_signed_base_slider_still_moves_both_sides(window):
+    slider = window.joint_sliders['B']
+    assert (slider.minimum(),slider.maximum()) == (-180,180)
+    slider.setValue(-90)
+    assert window.servos['B'] == -90
+    assert window.viewport_main.points[-1][1] == pytest.approx(-230)
+    slider.setValue(90)
+    assert window.servos['B'] == 90
+    assert window.viewport_main.points[-1][1] == pytest.approx(230)
+
+
+def feed_shoulder(window, *lines):
+    window.serial_manager.read_incoming_lines = Mock(return_value=list(lines))
+    window.poll_serial_telemetry()
+
+
+def test_sensor_loss_is_visible_and_blocks_shoulder_without_faking_home(window):
+    window._apply_joint_values({'H':100})
+    feed_shoulder(window,'TEL:H:90:T:90:M:0:VALID:0:FAULT:NO_MAGNET:CALIB:1')
+    assert window._shoulder_sensor_fault
+    assert 'SIN LECTURA' in window.lbl_as5600_status.text()
+    assert not window.btn_rearm_sensor.isEnabled()
+    assert not window._apply_joint_values({'H':95})
+    assert window.servos['H'] == 100
+    window.on_arm_jog_cmd(0,-1.5,0)
+    assert window.servos['B'] == -1.5
+
+
+def test_shoulder_feedback_uses_same_reversed_frame_and_ack_rearms(window):
+    feed_shoulder(window,'TEL:H:100:T:100:M:2:VALID:1:FAULT:I2C:CALIB:1')
+    assert '80.0°' in window.lbl_as5600_status.text()
+    assert 'DÉBIL' in window.lbl_as5600_status.text()
+    assert window.btn_rearm_sensor.isEnabled()
+    window.btn_rearm_sensor.click()
+    window.serial_manager.send_raw.assert_called_once_with('REARM_H\n')
+    assert window._shoulder_sensor_fault  # Esperar confirmación real.
+    feed_shoulder(window,'OK:REARM_H','TEL:H:100:T:100:M:1:VALID:1:FAULT:NONE:CALIB:1')
+    assert not window._shoulder_sensor_fault
+    assert window.servos['H'] == 80
+    assert not window.btn_rearm_sensor.isEnabled()
+    assert window.gamepad_worker._needs_neutral
+
+
+def test_home_calibration_waits_for_esp32_ack_and_does_not_power_motors(window):
+    window._apply_joint_values({'H':100})
+    window.serial_manager.send_raw.reset_mock()
+    window.set_current_as_home()
+    assert window.servos['H'] == 100
+    window.serial_manager.send_raw.assert_called_once_with('SET_HOME\n')
+    feed_shoulder(window,'ERR:HOME:SENSOR_NOT_READY')
+    assert window.servos['H'] == 100
+    window.set_current_as_home()
+    feed_shoulder(window,'OK:HOME_SAVED_NVS:90.0')
+    assert window.servos['H'] == 90

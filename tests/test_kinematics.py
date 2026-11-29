@@ -111,3 +111,26 @@ def test_rrt_accepts_negative_base_and_densifies():
     assert all(planner._within_limits(q) for q in path)
     assert all(max(abs(a-b) for a, b in zip(q1, q2)) <= 2.00001 for q1, q2 in zip(path, path[1:]))
     assert planner.plan(start, (-181, 50, 65, 70)) is None
+
+
+@pytest.mark.parametrize('base', [-170,-90,-30,0,30,90,170])
+def test_local_jog_rotates_base_at_home_without_reaching_side_limit(kin, base):
+    current = (base,90,0,90)
+    pose = kin.get_ee_pose(*current)
+    for direction in (-1.5,1.5):
+        solution = kin.inverse_kinematics_jog_local(current,0,direction,0)
+        assert solution == (base + direction,90,0,90)
+        actual = kin.get_ee_pose(*solution)
+        assert math.hypot(*actual[:2]) == pytest.approx(math.hypot(*pose[:2]))
+        assert actual[2:] == pytest.approx(pose[2:])
+
+
+def test_local_jog_uses_current_heading_and_stops_at_base_limits(kin):
+    current = (90,45,60,60)
+    pose = kin.get_ee_pose(*current)
+    solution = kin.inverse_kinematics_jog_local(current,0.1,0,0)
+    assert solution is not None
+    actual = kin.get_ee_pose(*solution)
+    assert actual == pytest.approx((pose[0],pose[1]+0.1,*pose[2:]), abs=1e-5)
+    assert kin.inverse_kinematics_jog_local((179.5,90,0,90),0,1.5,0)[0] == 180
+    assert kin.inverse_kinematics_jog_local((-179.5,90,0,90),0,-1.5,0)[0] == -180

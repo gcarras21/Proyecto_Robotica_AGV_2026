@@ -390,6 +390,29 @@ class Kinematics:
                 return solution
         return None
 
+    def inverse_kinematics_jog_local(self, angles, radial_mm, base_deg, dz_mm, max_joint_step=8.0):
+        """Mando del brazo: avance radial, giro de base y altura independientes.
+
+        Un giro puro no necesita IK ni aumentar el alcance. Los botones de
+        coordenadas y inverse_kinematics_jog conservan el marco XYZ global.
+        """
+        if (not self.valid_joint_angles(angles) or max_joint_step <= 0 or
+                not all(math.isfinite(v) for v in (radial_mm, base_deg, dz_mm, max_joint_step))):
+            return None
+        base_delta = max(-max_joint_step, min(max_joint_step, base_deg))
+        base = max(JOINT_LIMITS['B']['min'], min(JOINT_LIMITS['B']['max'], angles[0] + base_delta))
+        rotated = (base, *angles[1:])
+        if radial_mm == 0 and dz_mm == 0:
+            return rotated
+        heading = math.radians(base)
+        solution = self.inverse_kinematics_jog(
+            rotated, radial_mm * math.cos(heading), radial_mm * math.sin(heading), dz_mm, max_joint_step
+        )
+        if solution is not None:
+            return solution
+        # En el borde de alcance todavía debe ser posible girar la base.
+        return rotated if base != angles[0] else None
+
     def inverse_kinematics_auto_pitch(self, x, y, z):
         """Busca automáticamente el Pitch óptimo entre -90° (abajo) y 45° (arriba)."""
         for p in range(-90, 46, 5):

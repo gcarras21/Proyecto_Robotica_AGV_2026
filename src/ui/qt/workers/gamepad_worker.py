@@ -13,6 +13,7 @@ class GamepadWorker(QThread):
     telemetry_updated = pyqtSignal(dict)
     agv_drive_cmd = pyqtSignal(float, float, float, float, float)
     arm_cartesian_cmd = pyqtSignal(float, float, float)
+    arm_jog_cmd = pyqtSignal(float, float, float)  # radio mm, base grados, Z mm
     arm_wrist_cmd = pyqtSignal(int, int)
     gripper_toggle_cmd = pyqtSignal()
     go_home_cmd = pyqtSignal()
@@ -108,7 +109,7 @@ class GamepadWorker(QThread):
                         ly = 0.0
                     else:
                         lx = 0.0
-                    self.arm_cartesian_cmd.emit(ly * 4.5, -lx * 4.5, ry * 4.5)
+                    self.arm_jog_cmd.emit(ly * 4.5, -lx * 1.5, ry * 4.5)
 
                 if now - self._last_dpad_time >= 0.040:
                     # Arriba aumenta el pitch cartesiano: el servo P disminuye.

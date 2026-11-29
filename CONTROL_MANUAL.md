@@ -16,7 +16,8 @@ de esta revisión; el botón A del mando asignado al AGV no inicia visión.
 
 | Archivo | Responsabilidad en control manual |
 | --- | --- |
-| `config.py` | Medidas de configuración, límites B/H/C/P/Y/G y conversión calibrada a hardware |
+| `config.py` | Límites B/H/C/P/Y/G y tablas separadas de calibración de servos y steppers |
+| `src/hardware/joint_calibration.py` | Conversión compartida de órdenes y telemetría entre modelo y firmware |
 | `src/core/kinematics.py` | Geometría física, FK, ramas de IK, validación y pasos cartesianos del mando |
 | `src/core/path_planner.py` | RRT en cuatro articulaciones e interpolación de trayectorias |
 | `src/ui/qt/workers/gamepad_worker.py` | Lectura XInput, asignación de mandos, botones, permisos y señales Qt |
@@ -52,8 +53,8 @@ de esta revisión; el botón A del mando asignado al AGV no inicia visión.
 
 | Entrada | Acción |
 | --- | --- |
-| Stick izquierdo, arriba/abajo | Desplazar TCP en +X/−X |
-| Stick izquierdo, izquierda/derecha | Desplazar TCP lateralmente en +Y/−Y |
+| Stick izquierdo, arriba/abajo | Avanzar/retroceder radialmente, siguiendo hacia donde apunta la base |
+| Stick izquierdo, izquierda/derecha | Girar directamente la base en ambos sentidos; no es una traslación Y global |
 | Stick derecho, arriba/abajo | Subir/bajar TCP en Z |
 | Stick derecho horizontal | Sin acción asignada |
 | D-Pad arriba/abajo | Subir/bajar orientación de muñeca: disminuir/aumentar P; cambia también la posición del TCP |
@@ -62,7 +63,7 @@ de esta revisión; el botón A del mando asignado al AGV no inicia visión.
 | X | Volver a Home, una vez por pulsación |
 | B, Y, bumpers y gatillos | Sin acción del brazo asignada |
 
-El stick izquierdo prioriza su eje dominante. Se conserva el pitch cartesiano
+El stick izquierdo prioriza su eje dominante. En PyQt6, el giro máximo pedido es 1.5° por ciclo (~30 Hz); se respetan los topes de −180° y +180° sin envolver de un extremo al otro. Se conserva el pitch cartesiano
 durante el desplazamiento XYZ. Tras mover la muñeca, un slider, un preset o
 Home, el siguiente paso parte de la FK de esa nueva postura.
 
@@ -109,8 +110,9 @@ no forma parte de estas correcciones de IK del brazo.
 | Escuadra Abajo | H=90°, C=180°, P=90°, Roll=90° |
 | −10°, −1°, +1°, +10° de hombro | Ajuste articular dentro de sus límites; resincroniza la FK |
 | Energizar / Desenergizar | Envía `STEP_EN`; no mide ni recalibra la posición física |
-| Fijar Home del sensor | Envía `SET_HOME` y fija H=90°; es calibración, no el botón para regresar a Home |
-| Invertir dirección de hombro | Envía `INV_DIR`; modifica el sentido definido por el firmware |
+| Fijar Home del sensor | Solicita `SET_HOME`; actualiza H=90° solo tras confirmación del ESP32 y sin energizar automáticamente |
+| Rearmar sensor del hombro | Envía `REARM_H` tras recuperar una lectura válida; sincroniza la postura medida y requiere sticks en neutro |
+| Invertir lazo H (avanzado) | Cambia motor y encoder en NVS. No usar para corregir este montaje: el perfil del PC ya invierte H; exige steppers desenergizados |
 | E-STOP | Cancela la ruta manual, bloquea nuevas órdenes y envía `STOP` si hay conexión |
 | Rearmar control | Habilita las entradas sin repetir la ruta ni energizar automáticamente los steppers |
 
@@ -155,3 +157,97 @@ Las pruebas simulan XInput y el transporte serial, usan widgets Qt fuera de
 pantalla y comprueban round trips FK/IK, continuidad, límites, rechazo de
 orientaciones erróneas, coordenadas, Roll, permisos, botones y cancelación de
 rutas. No abren cámara ni puertos físicos, ni validan la precisión del robot real.
+
+## Sentidos físicos de hombro y Pitch
+
+La cinemática conserva sus convenciones. La calibración compartida de hardware
+refleja los dos ejes que se reportaron invertidos, manteniendo su centro de 90°:
+
+| Ángulo del modelo | Objetivo H del firmware (NEMA17) | Comando P del servo |
+| --- | --- | --- |
+| 0° | 180° | 180° |
+| 87° | 93° | 93° |
+| 90° | 90° | 90° |
+| 93° | 87° | 87° |
+| 180° | 0° | 0° |
+
+H es un objetivo angular de lazo cerrado, no PWM de servo. La lectura del
+AS5600 se convierte de vuelta al marco del modelo para mostrarla correctamente.
+No se cambian pasos por grado, cables, DIR ni polaridad del encoder. Usar además
+`INV_DIR` para la misma corrección produciría una segunda inversión. La tabla de
+Pitch vive en `calibracion_brazo.json`, con el respaldo equivalente en `config.py`.
+
+## AS5600: filtrado, fallos y recuperación
+
+El firmware de este montaje está en
+`codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino`, con
+`shoulder_feedback.h` a su lado. Para activar el filtro y la recuperación hay
+que cargar **esta carpeta actualizada** al ESP32. Actualizar únicamente Python
+corrige mando y calibración, pero no cambia el programa que ya está en la placa.
+
+Cambios del firmware:
+
+- Mediana circular de 5 muestras para picos aislados y EMA adaptativa: alpha
+  0.04 en reposo y 0.18 en movimiento. Trata correctamente el cruce 359°/0°.
+- Banda muerta con histéresis: necesita más de 2.5° de error para arrancar y
+  se detiene a 1°. Es una decisión para reducir hunting; no garantiza precisión
+  física de 1 mm cuando el sensor está ruidoso.
+- Muestreo continuo aun con drivers desenergizados, imán ausente o fallo previo.
+  Se necesitan cinco muestras buenas para volver a considerar válida la lectura.
+- Verifica el bit de detección del imán y la longitud de cada transacción I2C.
+  No reutiliza el estado de una lectura vieja ni reemplaza errores por 90°.
+- I2C a 100 kHz con timeout de 5 ms. Tras errores repetidos reinicializa el bus,
+  a intervalos de al menos 500 ms, sin reiniciar todo el ESP32.
+- Si desaparece el sensor, faltan muestras frescas durante más de 100 ms, el
+  error diverge o el encoder no registra giro tras los pasos emitidos, se bloquean
+  los pasos del hombro. No pasa automáticamente a lazo abierto ni reintenta
+  continuamente el mismo movimiento fallido.
+- Al recuperar lectura estable, **Rearmar sensor del hombro** permite continuar.
+  El firmware retiene la postura medida y desecha el objetivo anterior. El PC
+  sincroniza H con esa lectura; el rearme no energiza motores ni reproduce rutas.
+- Home del sensor se guarda solo con lectura válida; calibrar el hombro no
+  redefine a escondidas la referencia de la base.
+
+Telemetría extendida, compatible con el prefijo anterior:
+
+```text
+TEL:H:100.00:T:100.00:M:1:VALID:1:FAULT:NONE:CALIB:1
+```
+
+H y T en esta trama son grados del firmware; con este perfil el PC muestra 80°.
+M: 0 sin imán, 1 correcto, 2 débil, 3 fuerte. VALID=0 significa que el número H
+es el último valor conocido y no una medida actual fiable. FAULT distingue
+NO_MAGNET, I2C, STALE, JUMP, STALLED, DIVERGENCE y HOME_REQUIRED.
+
+El filtro reduce ruido de una señal existente. No puede recuperar información
+angular si el campo magnético deja de ser detectable. El fabricante describe
+esta condición mediante MD=0 en el registro STATUS ([datasheet AS5600](https://cdn-learn.adafruit.com/assets/assets/000/138/130/original/Magnetic_Rotary_Position_Sensor_AS5600_Datasheet.pdf?1751470027=)).
+Si persiste NO_MAGNET, hay que lograr detección física estable; si aparece I2C,
+revisar alimentación, masa y conexión del bus. No debe usarse el filtro para
+ocultar una señal ausente.
+
+### Aplicación y comprobación en banco
+
+1. Actualizar el repositorio en la computadora de operación y cerrar/reabrir
+   `main_qt.py`. Los archivos de Python cargados por una ventana abierta no se
+   actualizan con un pull.
+2. Abrir en Arduino IDE el sketch `Pruebas_Brazo.ino` actualizado, conservando
+   `shoulder_feedback.h` en la misma carpeta. Usar la placa ESP32 correspondiente
+   y la biblioteca ESP32Servo. Cargarlo a la placa, después de cerrar la conexión
+   serial de la aplicación. El puerto trabaja a 115200 baudios.
+3. Con el brazo sin carga y sostenido/apoyado, comprobar que la lectura es válida
+   y el imán se detecta. No corregir el sentido con `INV_DIR` además del perfil
+   de calibración del PC. Las calibraciones NVS previas se conservan.
+4. Desde una postura Home conocida, probar movimientos pequeños: H 90→87 debe
+   subir el hombro y H 90→93 bajarlo. P 90→87 debe subir la punta y P 90→93 bajarla.
+   Los 3° superan la nueva banda muerta de arranque; un paso aislado de 1° puede
+   no producir movimiento físico inmediato.
+5. Probar el stick horizontal desde ambos lados del centro. B debe atravesar 0°
+   en los dos sentidos sin modificar H/C/P para un giro puro.
+6. Si vuelve la señal después de un fallo, pulsar **Rearmar sensor del hombro**
+   y centrar sticks. Si nunca llega una lectura válida, no repetir movimientos:
+   identificar el mensaje NO_MAGNET, I2C o STALLED antes de actuar físicamente.
+
+No se ha cargado automáticamente firmware ni se ha movido el brazo durante las
+pruebas de desarrollo. El filtro se prueba ejecutando su C++ real en PC; la
+validación de banco sigue siendo necesaria para confirmar ruido y montaje.

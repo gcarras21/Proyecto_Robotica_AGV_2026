@@ -21,6 +21,14 @@ JOINT_LIMITS = {
     'G': {'min': 35, 'max': 120, 'init': 35}  # Gripper (35° cerrado, 120° abierto según calibración)
 }
 
+# Conversión de coordenadas del modelo a objetivos angulares del firmware.
+# H es un NEMA17 en lazo cerrado: el firmware y su AS5600 conservan su
+# convención estable. Se refleja el objetivo Y la telemetría en el PC.
+# No invertir además INV_DIR / cableado al usar este perfil.
+STEPPER_CALIBRATION = {
+    'H': {'points': [(0, 180), (90, 90), (180, 0)], 'min_angle': 0, 'max_angle': 180}
+}
+
 # --- Calibración Sim-to-Real de Servomotores ---
 # Mapeo por interpolación lineal por tramos: { motor_id: { 'points': [(sim_deg, hw_pwm)], 'min_pwm': int, 'max_pwm': int } }
 # Calibrado a partir de la tabla y calibracion_brazo.json (3 puntos 0°, 90°, 180°):
@@ -34,10 +42,11 @@ SERVO_CALIBRATION = {
         'max_pwm': 270
     },
     'P': {  # Muñeca Pitch (Servo 180°)
-        # 0° (Gemelo Arriba) -> PWM 0
+        # Sentido físico opuesto al modelo; se mantiene el centro de 90°.
+        # 0° (Gemelo Arriba) -> PWM 180
         # 90° (Gemelo Recto al Frente) -> PWM 90
-        # 180° (Gemelo Abajo hacia el suelo) -> PWM 180
-        'points': [(0, 0), (90, 90), (180, 180)],
+        # 180° (Gemelo Abajo hacia el suelo) -> PWM 0
+        'points': [(0, 180), (90, 90), (180, 0)],
         'min_pwm': 0,
         'max_pwm': 180
     },
@@ -72,9 +81,9 @@ if os.path.exists(_calib_file):
             if "pitch_calibration_3pt" in _data:
                 _p = _data["pitch_calibration_3pt"]
                 SERVO_CALIBRATION['P']['points'] = [
-                    (0, _p.get("pwm_0", 0)),
+                    (0, _p.get("pwm_0", 180)),
                     (90, _p.get("pwm_90", 90)),
-                    (180, _p.get("pwm_180", 180))
+                    (180, _p.get("pwm_180", 0))
                 ]
             if "roll_calibration_3pt" in _data:
                 _y = _data["roll_calibration_3pt"]

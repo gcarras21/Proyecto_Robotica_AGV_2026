@@ -1,25 +1,36 @@
-# 📁 Códigos ESP32 Temporales de Prueba
+# Firmware de banco para ESP32: brazo de cinco ejes y gripper
 
-Esta carpeta contiene firmwares temporales para probar módulos individuales en el banco de pruebas (por ejemplo, el brazo robótico aislado sin el chasis AGV).
+Abrir `Pruebas_Brazo/Pruebas_Brazo.ino` junto con `shoulder_feedback.h` en la
+misma carpeta. Firmware para ESP32 clásico, ESP32Servo y consola a 115200 baudios.
+La prueba de compilación usa ESP32 Arduino core 3.3.8 y ESP32Servo 3.2.1.
 
-> **Nota:** Esta carpeta es temporal y podrá eliminarse cuando se integre el sistema maestro-esclavo final del robot completo.
+| Elemento | GPIO / conexión |
+| --- | --- |
+| NEMA17 base STEP / DIR | 26 / 27 |
+| NEMA17 hombro STEP / DIR | 25 / 33 |
+| ENABLE común de steppers | 14; LOW energizado |
+| AS5600 hombro SDA / SCL | 19 / 23, Wire1 a 100 kHz |
+| AS5600 alimentación / DIR | 3.3 V / GND; DIR se conserva según el montaje existente |
+| Servo codo 270° | 18 |
+| Servo muñeca Pitch 180° | 5 |
+| Servo muñeca Roll 180° | 4 |
+| Gripper | 13 |
 
----
+El hombro requiere lectura válida del AS5600 y Home calibrado. Usa mediana
+circular y EMA adaptativa, control con histéresis y recuperación I2C. Sin sensor
+no emite pasos del hombro ni pasa automáticamente a lazo abierto. Después de
+recuperar señal, `REARM_H` rearma en la postura medida, sin reproducir destinos
+anteriores. Los fallos STALLED/DIVERGENCE quedan retenidos hasta rearme.
 
-## 🦾 `Pruebas_Brazo/Pruebas_Brazo.ino`
+`SET_HOME` guarda H=90° solo si la lectura es válida, sin redefinir la base.
+`INV_DIR` invierte motor y encoder juntos, exige drivers desenergizados y no
+se usa adicionalmente para la inversión del montaje ya corregida en el PC.
 
-Firmware dedicado para controlar el **Brazo Robótico 5/6 DOF** desde un solo **ESP32** conectado por USB Serial a `main_qt.py`.
+La conversión `H_firmware = 180 - H_modelo` y el sentido opuesto del servo Pitch
+se configuran en Python (`config.py`, `calibracion_brazo.json`,
+`src/hardware/joint_calibration.py`). No cambiar cableado ni DIR para duplicar
+esa corrección. Los valores H de telemetría se convierten también en la UI.
 
-### Características:
-1. **Sentido del Hombro Corregido:**
-   * La dirección del motor NEMA 17 del hombro está invertida (`DIR_INVERT_HOMBRO = true`), por lo que sumar grados (+) lo eleva hacia adelante/arriba y restar (-) lo baja/mueve hacia atrás.
-2. **Motores NEMA 17 (Paso a Paso en 1/16 micropasos):**
-   * **Base:** STEP = GPIO 26, DIR = GPIO 27
-   * **Hombro:** STEP = GPIO 25, DIR = GPIO 33
-   * **Enable Común:** GPIO 14
-3. **Servomotores:**
-   * **Codo (35 kg):** GPIO 18 (0° a 180°)
-   * **Muñeca Pitch:** GPIO 5 (0° a 180°)
-   * **Muñeca Roll:** GPIO 4 (0° a 180°)
-   * **Gripper / Pinza:** GPIO 13 (35° cerrado a 120° abierto)
-4. **Velocidad Serial:** `115200` baudios. Compatible con los comandos automáticos `B:ang`, `H:ang`, `C:ang`, `P:ang`, `Y:ang`, `G:ang` de la suite PyQt6.
+Ver [CONTROL_MANUAL.md](../CONTROL_MANUAL.md) para botones, pruebas pequeñas,
+diagnóstico y aplicación de cambios. La compilación no sustituye la prueba
+física con el brazo sostenido y sin carga.

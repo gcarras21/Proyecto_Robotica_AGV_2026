@@ -32,6 +32,7 @@ from src.core.collision import CollisionEngine
 from src.core.path_planner import RRT
 from src.rover.differential_drive import DifferentialDriveBase
 from src.hardware.serial_manager import SerialManager
+from src.hardware.joint_calibration import joint_to_hardware, joint_from_hardware
 import serial.tools.list_ports
 from src.vision.camera import Camera
 from src.vision.tracker import VisionTracker
@@ -81,6 +82,9 @@ class IndustrialPendantWindow(QMainWindow):
         self.arm_authorized = True
         self.steppers_energized = True
         self._emergency_stopped = False
+        self._shoulder_sensor_fault = False
+        self._last_valid_shoulder_angle = None
+        self._home_calibration_pending = False
         self._trajectory_path = []
         self._trajectory_timer = QTimer(self)
         self._trajectory_timer.setInterval(40)
@@ -98,6 +102,7 @@ class IndustrialPendantWindow(QMainWindow):
         self.gamepad_worker.telemetry_updated.connect(self.on_gamepad_telemetry)
         self.gamepad_worker.agv_drive_cmd.connect(self.on_agv_drive_cmd)
         self.gamepad_worker.arm_cartesian_cmd.connect(self.on_arm_cartesian_cmd)
+        self.gamepad_worker.arm_jog_cmd.connect(self.on_arm_jog_cmd)
         self.gamepad_worker.arm_wrist_cmd.connect(self.on_arm_wrist_cmd)
         self.gamepad_worker.gripper_toggle_cmd.connect(self.on_arm_gripper_cmd)
         self.gamepad_worker.go_home_cmd.connect(self.on_arm_home_cmd)
@@ -390,8 +395,13 @@ class IndustrialPendantWindow(QMainWindow):
 
         # Telemetría del Sensor en Vivo
         self.lbl_as5600_status = QLabel("Sensor Hombro: --.-° | Imán: Buscando...")
+        self.lbl_as5600_status.setWordWrap(True)
         self.lbl_as5600_status.setStyleSheet("font-family: monospace; font-size: 11px; color: #00E5FF; font-weight: bold;")
         l_calib.addWidget(self.lbl_as5600_status)
+        self.btn_rearm_sensor = QPushButton("Rearmar sensor del hombro")
+        self.btn_rearm_sensor.setEnabled(False)
+        self.btn_rearm_sensor.clicked.connect(self.rearm_shoulder_sensor)
+        l_calib.addWidget(self.btn_rearm_sensor)
 
         # Botón para Energizar / Desenergizar Steppers (mover con la mano)
         self.btn_stepper_power = QPushButton("⚡ Desenergizar (Mover con la mano)")
@@ -422,7 +432,8 @@ class IndustrialPendantWindow(QMainWindow):
         l_calib.addWidget(btn_set_home)
 
         # Botón para Invertir Dirección del Motor en Caliente
-        btn_inv_dir = QPushButton("🔄 Invertir Sentido Motor")
+        btn_inv_dir = QPushButton("🔄 Invertir lazo H (avanzado)")
+        btn_inv_dir.setToolTip("Cambia motor y sensor en NVS. No usar para el perfil de inversión del PC; exige steppers desenergizados.")
         btn_inv_dir.setStyleSheet("font-size: 10px; padding: 4px;")
         btn_inv_dir.clicked.connect(self.invert_hombro_dir)
         l_calib.addWidget(btn_inv_dir)
@@ -430,7 +441,10 @@ class IndustrialPendantWindow(QMainWindow):
         l_joints.addWidget(card_calib)
 
         l_joints.addStretch()
-        side_tabs.addTab(tab_joints, "🎛️ Articulaciones")
+        joint_scroll = QScrollArea()
+        joint_scroll.setWidgetResizable(True)
+        joint_scroll.setWidget(tab_joints)
+        side_tabs.addTab(joint_scroll, "🎛️ Articulaciones")
 
         layout.addWidget(side_tabs)
 
@@ -644,7 +658,7 @@ class IndustrialPendantWindow(QMainWindow):
         self.lbl_m2_gate.setStyleSheet("color: #22C55E; font-weight: bold; font-size: 11px;")
         l_m2.addWidget(self.lbl_m2_gate)
 
-        self.lbl_m2_sticks = QLabel("Stick Izq (X,Y): 0.00, 0.00 | Der (Z): 0.00")
+        self.lbl_m2_sticks = QLabel("Stick Izq: giro base / avance | Der: altura")
         self.lbl_m2_sticks.setStyleSheet("font-family: monospace; font-size: 11px; color: #FF8438;")
         l_m2.addWidget(self.lbl_m2_sticks)
 
@@ -857,6 +871,10 @@ class IndustrialPendantWindow(QMainWindow):
         se cuantizan. Así los pequeños pasos del joystick sí se acumulan.
         """
         if self._emergency_stopped:
+            return False
+        if (self.is_hardware_connected and self._shoulder_sensor_fault and 'H' in values and
+                not math.isclose(values['H'], self.servos['H'], abs_tol=1e-7)):
+            self.statusBar().showMessage("Hombro bloqueado: espera una lectura estable y rearma el sensor.")
             return False
         if any(k not in JOINT_LIMITS or not math.isfinite(v) or
                not JOINT_LIMITS[k]['min'] <= v <= JOINT_LIMITS[k]['max']
@@ -1072,7 +1090,7 @@ class IndustrialPendantWindow(QMainWindow):
         # Sticks Mando 2
         lx, ly = t.get("m2_lx", 0.0), t.get("m2_ly", 0.0)
         rx, ry = t.get("m2_rx", 0.0), t.get("m2_ry", 0.0)
-        self.lbl_m2_sticks.setText(f"Stick Izq (X, Y): {lx:.2f}, {ly:.2f} | Stick Der (Z): {ry:.2f}")
+        self.lbl_m2_sticks.setText(f"Giro base: {lx:.2f} | Avance radial: {ly:.2f} | Altura: {ry:.2f}")
 
     @pyqtSlot(float, float, float, float, float)
     def on_agv_drive_cmd(self, v, w, rt, lt, steer):
@@ -1097,13 +1115,23 @@ class IndustrialPendantWindow(QMainWindow):
 
     @pyqtSlot(float, float, float)
     def on_arm_cartesian_cmd(self, dx, dy, dz):
-        """Desplaza el efector final en espacio cartesiano desde el Mando 2."""
+        """API de desplazamiento XYZ global; el stick usa on_arm_jog_cmd."""
         if not self._arm_gamepad_ready():
             return
         self._cancel_trajectory()
         current = tuple(self.servos[k] for k in ('B', 'H', 'C', 'P'))
         angles = self.kin.inverse_kinematics_jog(current, dx, dy, dz)
         if angles:
+            self._apply_joint_values(dict(zip(('B', 'H', 'C', 'P'), angles)))
+
+    @pyqtSlot(float, float, float)
+    def on_arm_jog_cmd(self, radial_mm, base_deg, dz_mm):
+        if not self._arm_gamepad_ready():
+            return
+        self._cancel_trajectory()
+        current = tuple(self.servos[k] for k in ('B', 'H', 'C', 'P'))
+        angles = self.kin.inverse_kinematics_jog_local(current, radial_mm, base_deg, dz_mm)
+        if angles is not None:
             self._apply_joint_values(dict(zip(('B', 'H', 'C', 'P'), angles)))
 
     @pyqtSlot(int, int)
@@ -1239,21 +1267,14 @@ class IndustrialPendantWindow(QMainWindow):
         self._apply_joint_values({'H': h, 'C': c, 'P': p, 'Y': y})
 
     def angle_to_hardware_pwm(self, motor_id, angle):
-        """
-        Convierte ángulos de cinemática/UI a PWM físico según SERVO_CALIBRATION en config.py
-        utilizando interpolación lineal por tramos calibrada en banco real.
-        """
-        if motor_id in SERVO_CALIBRATION:
-            calib = SERVO_CALIBRATION[motor_id]
-            sim_pts = [p[0] for p in calib['points']]
-            pwm_pts = [p[1] for p in calib['points']]
-            pwm = float(np.interp(angle, sim_pts, pwm_pts))
-            return int(round(max(calib['min_pwm'], min(calib['max_pwm'], pwm))))
-        return int(round(angle))
+        """Compatibilidad: servos a PWM; steppers a objetivo angular del firmware."""
+        return joint_to_hardware(motor_id, angle)
 
     def send_servo_command(self, motor_id, angle):
         """Envía el comando por el puerto serie si está conectado con mapeo de calibración."""
         if self._emergency_stopped or motor_id not in JOINT_LIMITS or not math.isfinite(angle):
+            return False
+        if motor_id == 'H' and self._shoulder_sensor_fault:
             return False
         if not JOINT_LIMITS[motor_id]['min'] <= angle <= JOINT_LIMITS[motor_id]['max']:
             return False
@@ -1266,6 +1287,8 @@ class IndustrialPendantWindow(QMainWindow):
         if self._emergency_stopped:
             return
         self.steppers_energized = not self.steppers_energized
+        if self.steppers_energized and self.is_hardware_connected and not self._shoulder_sensor_fault:
+            self._sync_shoulder_feedback(self._last_valid_shoulder_angle)
         if self.is_hardware_connected and self.serial_manager:
             cmd = "STEP_EN:1\n" if self.steppers_energized else "STEP_EN:0\n"
             self.serial_manager.send_raw(cmd)
@@ -1286,48 +1309,103 @@ class IndustrialPendantWindow(QMainWindow):
         if self._emergency_stopped:
             return
         self._cancel_trajectory()
-        if self.is_hardware_connected and self.serial_manager:
-            self.serial_manager.send_raw("SET_HOME\n")
-            # Asegurar que los steppers queden energizados para retener firmemente el nuevo Home
-            self.steppers_energized = True
-            self.serial_manager.send_raw("STEP_EN:1\n")
-            if hasattr(self, 'btn_stepper_power'):
-                self.btn_stepper_power.setText("⚡ Desenergizar (Mover con la mano)")
-                self.btn_stepper_power.setStyleSheet("")
-        self.servos['H'] = 90
+        if not self.is_hardware_connected or not self.serial_manager:
+            self.statusBar().showMessage("Conecta el ESP32 para calibrar el sensor del hombro.")
+            return
+        self.gamepad_worker.set_inputs_enabled(False)
+        self._home_calibration_pending = bool(self.serial_manager.send_raw("SET_HOME\n"))
+        self.gamepad_worker.set_inputs_enabled(True)
+        self.statusBar().showMessage("Esperando confirmación del ESP32 para guardar Home; motores sin energización automática.")
+
+    def _sync_shoulder_feedback(self, angle):
+        limits = JOINT_LIMITS['H']
+        if angle is None or not limits['min'] - 2 <= angle <= limits['max'] + 2:
+            return False
+        self.servos['H'] = max(limits['min'], min(limits['max'], angle))
         self.joint_sliders['H'].blockSignals(True)
-        self.joint_sliders['H'].setValue(90)
+        self.joint_sliders['H'].setValue(int(round(self.servos['H'])))
         self.joint_sliders['H'].blockSignals(False)
-        if 'H' in self.joint_labels:
-            self.joint_labels['H'].setText("90°")
+        self.joint_labels['H'].setText(f"{self.servos['H']:.1f}°")
         self._sync_cartesian_target()
         self.update_robot_state()
-        QMessageBox.information(self, "Home Guardado", "¡La posición física actual del hombro ha sido fijada como 90° Home y guardada permanentemente en la memoria flash (NVS) del ESP32!")
+        return True
 
     def invert_hombro_dir(self):
         """Invierte la dirección del motor del hombro en el firmware ESP32."""
+        if self._emergency_stopped or self.steppers_energized or self._shoulder_sensor_fault:
+            self.statusBar().showMessage("Operación avanzada: requiere steppers desenergizados y sensor válido; el perfil del PC ya corrige el sentido.")
+            return
         if self.is_hardware_connected and self.serial_manager:
             self.serial_manager.send_raw("INV_DIR\n")
-            QMessageBox.information(self, "Sentido Invertido", "Se ha invertido el sentido de giro del motor del hombro en el ESP32.")
+            self.statusBar().showMessage("Inversión de lazo solicitada al firmware; esperar confirmación.")
 
     def poll_serial_telemetry(self):
         """Lee líneas de telemetría periódicas del ESP32 sin bloquear."""
         if self.is_hardware_connected and self.serial_manager:
             lines = self.serial_manager.read_incoming_lines()
             for line in lines:
+                if line.startswith('OK:HOME_SAVED_NVS:') and self._home_calibration_pending:
+                    self._home_calibration_pending = False
+                    self._last_valid_shoulder_angle = 90.0
+                    self._shoulder_sensor_fault = False
+                    self._sync_shoulder_feedback(90.0)
+                    self.statusBar().showMessage("Home del hombro confirmado y guardado por el ESP32.")
+                    continue
+                if line == 'OK:REARM_H':
+                    self._shoulder_sensor_fault = not self._sync_shoulder_feedback(self._last_valid_shoulder_angle)
+                    self.statusBar().showMessage("Rearme confirmado; postura sincronizada. Centra los sticks." if not self._shoulder_sensor_fault
+                        else "Rearme del firmware confirmado, pero la lectura no permite sincronizar la postura.")
+                    continue
+                if line.startswith('OK:INVERT_DIR='):
+                    self.statusBar().showMessage(f"ESP32 confirmó inversión de motor/encoder: {line.split('=',1)[1]}")
+                    continue
+                if line.startswith('ERR:'):
+                    if line.startswith('ERR:HOME:'):
+                        self._home_calibration_pending = False
+                    self.statusBar().showMessage(f"ESP32: {line}")
+                    continue
                 if line.startswith("TEL:H:"):
                     # Formato: TEL:H:<calibDeg>:T:<targetDeg>:M:<magStatus>
                     try:
                         parts = line.split(":")
-                        calib_deg = float(parts[2])
-                        mag_status = int(parts[6])
-                        mag_str = "OK" if mag_status == 1 else ("DÉBIL" if mag_status == 2 else "SIN IMÁN")
-                        color = "#22C55E" if mag_status == 1 else ("#FFB300" if mag_status == 2 else "#FF5252")
+                        fields = dict(zip(parts[1::2], parts[2::2]))
+                        calib_deg = joint_from_hardware('H', float(fields['H']))
+                        target_deg = joint_from_hardware('H', float(fields['T']))
+                        mag_status = int(fields['M'])
+                        valid = fields.get('VALID', '1' if mag_status else '0') == '1'
+                        fault = fields.get('FAULT', 'NONE')
+                        calibrated = fields.get('CALIB', '1') == '1'
+                        self._shoulder_sensor_fault = not valid or fault != 'NONE' or not calibrated
+                        if valid:
+                            self._last_valid_shoulder_angle = calib_deg
+                        self.btn_rearm_sensor.setEnabled(valid and fault != 'NONE' and
+                            fields.get('CALIB', '1') == '1' and -2 <= calib_deg <= 182 and not self._emergency_stopped)
+                        mag_str = {0: 'SIN IMÁN', 1: 'OK', 2: 'DÉBIL', 3: 'FUERTE'}.get(mag_status, 'DESCONOCIDO')
+                        color = '#22C55E' if mag_status == 1 and not self._shoulder_sensor_fault else '#FFB300'
+                        if not valid:
+                            text = f"Hombro SIN LECTURA VÁLIDA | Imán: {mag_str}\nFallo: {fault}"
+                            color = '#FF5252'
+                        else:
+                            text = f"Hombro: {calib_deg:.1f}° | Objetivo: {target_deg:.1f}° | Imán: {mag_str}"
+                            if not calibrated or fault == 'HOME_REQUIRED':
+                                text += '\nFalta calibrar Home en la postura física de referencia.'
+                            elif fault != 'NONE':
+                                text += f"\nLectura recuperada; rearma el sensor ({fault})."
                         if hasattr(self, 'lbl_as5600_status'):
-                            self.lbl_as5600_status.setText(f"Hombro Real: {calib_deg:.1f}° | Imán: {mag_str}")
+                            self.lbl_as5600_status.setText(text)
                             self.lbl_as5600_status.setStyleSheet(f"font-family: monospace; font-size: 11px; color: {color}; font-weight: bold;")
                     except Exception:
                         pass
+
+    def rearm_shoulder_sensor(self):
+        """Solicita rearme sin reiniciar ESP32 ni energizar o mover motores."""
+        if self._emergency_stopped or not self.is_hardware_connected or not self.serial_manager:
+            return
+        self._cancel_trajectory()
+        self.gamepad_worker.set_inputs_enabled(False)
+        self.serial_manager.send_raw('REARM_H\n')
+        self.gamepad_worker.set_inputs_enabled(True)
+        self.statusBar().showMessage("Rearme solicitado. Espera telemetría válida y centra los sticks.")
 
     # =========================================================================
     # VISIÓN ARTIFICIAL Y PICK & PLACE

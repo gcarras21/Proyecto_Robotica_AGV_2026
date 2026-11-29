@@ -29,6 +29,7 @@ except Exception:
     HAS_PYGAME = False
 
 from src.hardware.serial_manager import SerialManager
+from src.hardware.joint_calibration import joint_to_hardware
 from src.rover.differential_drive import DifferentialDriveBase
 from config import (
     SERIAL_PORT, BAUD_RATE, JOINT_LIMITS, VISION_OFFSET_X, VISION_OFFSET_Y,
@@ -800,7 +801,7 @@ La cinemática usa Ángulos Matemáticos (q).
                     
                 try:
                     self._cancel_manual_motion()
-                    target_angles = self.kin.inverse_kinematics_jog((s1, s2, s3, s4), ly_m2 * speed, -lx_m2 * speed, ry_m2 * speed)
+                    target_angles = self.kin.inverse_kinematics_jog_local((s1, s2, s3, s4), ly_m2 * speed, -lx_m2 * speed / 3.0, ry_m2 * speed)
                     if target_angles:
                         self.servos['B'].set(target_angles[0])
                         self.servos['H'].set(target_angles[1])
@@ -1611,11 +1612,7 @@ La cinemática usa Ángulos Matemáticos (q).
             return False
         if not JOINT_LIMITS[motor_id]['min'] <= angle <= JOINT_LIMITS[motor_id]['max']:
             return False
-        if motor_id in SERVO_CALIBRATION:
-            calibration = SERVO_CALIBRATION[motor_id]
-            angle = np.interp(angle, [p[0] for p in calibration['points']], [p[1] for p in calibration['points']])
-            angle = max(calibration['min_pwm'], min(calibration['max_pwm'], angle))
-        angle = int(round(angle))
+        angle = joint_to_hardware(motor_id, angle)
         if self.connected and self.serial:
             return self.serial.send_command(motor_id, angle)
 

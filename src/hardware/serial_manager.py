@@ -65,6 +65,13 @@ class SerialManager:
                 if not cmd_str.endswith('\n'):
                     cmd_str += '\n'
                 self.arduino.write(cmd_str.encode('utf-8'))
+                command = cmd_str.strip().split(':', 1)[0]
+                if command in {'REARM_H', 'SET_HOME', 'HOME', 'CALIB_HOME', 'INV_DIR', 'STEP_EN', 'STOP'}:
+                    # El firmware retiene la postura medida o cancela el destino.
+                    # El siguiente H igual al anterior debe enviarse otra vez.
+                    self.last_sent.pop('H', None)
+                    if command == 'STOP':
+                        self.last_sent.pop('B', None)
                 return True
             except Exception as e:
                 print(f"[-] Error al enviar comando raw '{cmd_str.strip()}': {e}")

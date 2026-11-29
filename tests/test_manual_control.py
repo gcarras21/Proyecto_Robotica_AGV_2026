@@ -367,31 +367,27 @@ def feed_shoulder(window, *lines):
     window.poll_serial_telemetry()
 
 
-def test_sensor_loss_is_visible_and_blocks_shoulder_without_faking_home(window):
-    window._apply_joint_values({'H':100})
-    feed_shoulder(window,'TEL:H:90:T:90:M:0:VALID:0:FAULT:NO_MAGNET:CALIB:1')
-    assert window._shoulder_sensor_fault
-    assert 'SIN LECTURA' in window.lbl_as5600_status.text()
-    assert not window.btn_rearm_sensor.isEnabled()
-    assert not window._apply_joint_values({'H':95})
-    assert window.servos['H'] == 100
-    window.on_arm_jog_cmd(0,-1.5,0)
+def test_sensor_loss_is_visible_and_does_not_block_kinematics(window):
+    window._apply_joint_values({'H': 100})
+    feed_shoulder(window, 'TEL:H:90:T:90:M:0:VALID:0:FAULT:NO_MAGNET:CALIB:1')
+    assert not window._shoulder_sensor_fault
+    assert 'Respaldo abierto' in window.lbl_as5600_status.text()
+    assert 'SIN IMÁN' in window.lbl_as5600_status.text()
+    assert not hasattr(window, 'btn_rearm_sensor')
+    assert window._apply_joint_values({'H': 95})
+    assert window.servos['H'] == 95
+    window.on_arm_jog_cmd(0, -1.5, 0)
     assert window.servos['B'] == -1.5
 
 
-def test_shoulder_feedback_uses_same_reversed_frame_and_ack_rearms(window):
-    feed_shoulder(window,'TEL:H:100:T:100:M:2:VALID:1:FAULT:I2C:CALIB:1')
+def test_shoulder_feedback_uses_reversed_frame_and_allows_weak_magnet(window):
+    feed_shoulder(window, 'TEL:H:100:T:100:M:2:VALID:1:FAULT:NONE:CALIB:1')
     assert '80.0°' in window.lbl_as5600_status.text()
     assert 'DÉBIL' in window.lbl_as5600_status.text()
-    assert window.btn_rearm_sensor.isEnabled()
-    window.btn_rearm_sensor.click()
-    window.serial_manager.send_raw.assert_called_once_with('REARM_H\n')
-    assert window._shoulder_sensor_fault  # Esperar confirmación real.
-    feed_shoulder(window,'OK:REARM_H','TEL:H:100:T:100:M:1:VALID:1:FAULT:NONE:CALIB:1')
     assert not window._shoulder_sensor_fault
-    assert window.servos['H'] == 80
-    assert not window.btn_rearm_sensor.isEnabled()
-    assert window.gamepad_worker._needs_neutral
+    assert window._apply_joint_values({'H': 85})
+    assert window.servos['H'] == 85
+    window.serial_manager.send_command.assert_called_with('H', 95)
 
 
 def test_home_calibration_waits_for_esp32_ack_and_does_not_power_motors(window):

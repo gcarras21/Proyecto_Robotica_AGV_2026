@@ -398,10 +398,6 @@ class IndustrialPendantWindow(QMainWindow):
         self.lbl_as5600_status.setWordWrap(True)
         self.lbl_as5600_status.setStyleSheet("font-family: monospace; font-size: 11px; color: #00E5FF; font-weight: bold;")
         l_calib.addWidget(self.lbl_as5600_status)
-        self.btn_rearm_sensor = QPushButton("Rearmar sensor del hombro")
-        self.btn_rearm_sensor.setEnabled(False)
-        self.btn_rearm_sensor.clicked.connect(self.rearm_shoulder_sensor)
-        l_calib.addWidget(self.btn_rearm_sensor)
 
         # Botón para Energizar / Desenergizar Steppers (mover con la mano)
         self.btn_stepper_power = QPushButton("⚡ Desenergizar (Mover con la mano)")
@@ -872,10 +868,6 @@ class IndustrialPendantWindow(QMainWindow):
         """
         if self._emergency_stopped:
             return False
-        if (self.is_hardware_connected and self._shoulder_sensor_fault and 'H' in values and
-                not math.isclose(values['H'], self.servos['H'], abs_tol=1e-7)):
-            self.statusBar().showMessage("Hombro bloqueado: espera una lectura estable y rearma el sensor.")
-            return False
         if any(k not in JOINT_LIMITS or not math.isfinite(v) or
                not JOINT_LIMITS[k]['min'] <= v <= JOINT_LIMITS[k]['max']
                for k, v in values.items()):
@@ -1274,8 +1266,6 @@ class IndustrialPendantWindow(QMainWindow):
         """Envía el comando por el puerto serie si está conectado con mapeo de calibración."""
         if self._emergency_stopped or motor_id not in JOINT_LIMITS or not math.isfinite(angle):
             return False
-        if motor_id == 'H' and self._shoulder_sensor_fault:
-            return False
         if not JOINT_LIMITS[motor_id]['min'] <= angle <= JOINT_LIMITS[motor_id]['max']:
             return False
         hw_val = self.angle_to_hardware_pwm(motor_id, angle)
@@ -1287,7 +1277,7 @@ class IndustrialPendantWindow(QMainWindow):
         if self._emergency_stopped:
             return
         self.steppers_energized = not self.steppers_energized
-        if self.steppers_energized and self.is_hardware_connected and not self._shoulder_sensor_fault:
+        if self.steppers_energized and self.is_hardware_connected:
             self._sync_shoulder_feedback(self._last_valid_shoulder_angle)
         if self.is_hardware_connected and self.serial_manager:
             cmd = "STEP_EN:1\n" if self.steppers_energized else "STEP_EN:0\n"
@@ -1332,8 +1322,8 @@ class IndustrialPendantWindow(QMainWindow):
 
     def invert_hombro_dir(self):
         """Invierte la dirección del motor del hombro en el firmware ESP32."""
-        if self._emergency_stopped or self.steppers_energized or self._shoulder_sensor_fault:
-            self.statusBar().showMessage("Operación avanzada: requiere steppers desenergizados y sensor válido; el perfil del PC ya corrige el sentido.")
+        if self._emergency_stopped or self.steppers_energized:
+            self.statusBar().showMessage("Operación avanzada: requiere steppers desenergizados; el perfil del PC ya corrige el sentido.")
             return
         if self.is_hardware_connected and self.serial_manager:
             self.serial_manager.send_raw("INV_DIR\n")
@@ -1350,11 +1340,6 @@ class IndustrialPendantWindow(QMainWindow):
                     self._shoulder_sensor_fault = False
                     self._sync_shoulder_feedback(90.0)
                     self.statusBar().showMessage("Home del hombro confirmado y guardado por el ESP32.")
-                    continue
-                if line == 'OK:REARM_H':
-                    self._shoulder_sensor_fault = not self._sync_shoulder_feedback(self._last_valid_shoulder_angle)
-                    self.statusBar().showMessage("Rearme confirmado; postura sincronizada. Centra los sticks." if not self._shoulder_sensor_fault
-                        else "Rearme del firmware confirmado, pero la lectura no permite sincronizar la postura.")
                     continue
                 if line.startswith('OK:INVERT_DIR='):
                     self.statusBar().showMessage(f"ESP32 confirmó inversión de motor/encoder: {line.split('=',1)[1]}")
@@ -1373,39 +1358,23 @@ class IndustrialPendantWindow(QMainWindow):
                         target_deg = joint_from_hardware('H', float(fields['T']))
                         mag_status = int(fields['M'])
                         valid = fields.get('VALID', '1' if mag_status else '0') == '1'
-                        fault = fields.get('FAULT', 'NONE')
                         calibrated = fields.get('CALIB', '1') == '1'
-                        self._shoulder_sensor_fault = not valid or fault != 'NONE' or not calibrated
-                        if valid:
+                        self._shoulder_sensor_fault = False
+                        if valid and -2 <= calib_deg <= 182:
                             self._last_valid_shoulder_angle = calib_deg
-                        self.btn_rearm_sensor.setEnabled(valid and fault != 'NONE' and
-                            fields.get('CALIB', '1') == '1' and -2 <= calib_deg <= 182 and not self._emergency_stopped)
                         mag_str = {0: 'SIN IMÁN', 1: 'OK', 2: 'DÉBIL', 3: 'FUERTE'}.get(mag_status, 'DESCONOCIDO')
-                        color = '#22C55E' if mag_status == 1 and not self._shoulder_sensor_fault else '#FFB300'
-                        if not valid:
-                            text = f"Hombro SIN LECTURA VÁLIDA | Imán: {mag_str}\nFallo: {fault}"
-                            color = '#FF5252'
+                        color = '#22C55E' if valid and mag_status == 1 else ('#FFB300' if valid else '#FF5252')
+                        if valid:
+                            text = f"Hombro Real: {calib_deg:.1f}° | Objetivo: {target_deg:.1f}° | Imán: {mag_str}"
+                            if not calibrated:
+                                text += "\nFalta calibrar Home (90°)."
                         else:
-                            text = f"Hombro: {calib_deg:.1f}° | Objetivo: {target_deg:.1f}° | Imán: {mag_str}"
-                            if not calibrated or fault == 'HOME_REQUIRED':
-                                text += '\nFalta calibrar Home en la postura física de referencia.'
-                            elif fault != 'NONE':
-                                text += f"\nLectura recuperada; rearma el sensor ({fault})."
+                            text = f"Hombro Real: {calib_deg:.1f}° | Respaldo abierto | Imán: {mag_str}"
                         if hasattr(self, 'lbl_as5600_status'):
                             self.lbl_as5600_status.setText(text)
                             self.lbl_as5600_status.setStyleSheet(f"font-family: monospace; font-size: 11px; color: {color}; font-weight: bold;")
                     except Exception:
                         pass
-
-    def rearm_shoulder_sensor(self):
-        """Solicita rearme sin reiniciar ESP32 ni energizar o mover motores."""
-        if self._emergency_stopped or not self.is_hardware_connected or not self.serial_manager:
-            return
-        self._cancel_trajectory()
-        self.gamepad_worker.set_inputs_enabled(False)
-        self.serial_manager.send_raw('REARM_H\n')
-        self.gamepad_worker.set_inputs_enabled(True)
-        self.statusBar().showMessage("Rearme solicitado. Espera telemetría válida y centra los sticks.")
 
     # =========================================================================
     # VISIÓN ARTIFICIAL Y PICK & PLACE

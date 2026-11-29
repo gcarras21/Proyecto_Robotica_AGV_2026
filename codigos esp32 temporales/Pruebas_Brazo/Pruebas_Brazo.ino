@@ -100,13 +100,12 @@ struct StepperAxis {
 };
 
 StepperAxis stepperBase   = {PIN_STEP_BASE,   PIN_DIR_BASE,   DIR_INVERT_BASE,   0, 0, 0, 0};
+StepperAxis stepperHombroOpenLoop = {PIN_STEP_HOMBRO, PIN_DIR_HOMBRO, false, 2400, 2400, 0, 0};
 
 unsigned long lastHombroStepMicros = 0;
 unsigned long lastSensorReadMicros = 0;
 unsigned long lastTelemetryMillis  = 0;
 shoulder::Feedback hombroFeedback;
-uint8_t hombroI2CFailures = 0;
-unsigned long lastI2CRecoveryMillis = 0;
 
 
 // Servos
@@ -175,86 +174,82 @@ void configureAS5600SiliconFilter(TwoWire &wirePort) {
 
 uint8_t readAS5600(TwoWire &wirePort, float &angleDeg, uint8_t &magStatus) {
   magStatus = 0;
-  // STATUS + RAW_ANGLE forman tres registros consecutivos. Rechazar
-  // transacciones incompletas; nunca reutilizar el estado de una lectura vieja.
+  // 1. Leer estado del imán (Registro 0x0B) con transacción I2C estándar estable
   wirePort.beginTransmission(0x36);
   wirePort.write(0x0B);
-  if (wirePort.endTransmission(false) != 0) return 0;
-  if (wirePort.requestFrom((uint8_t)0x36, (uint8_t)3) != 3 || wirePort.available() < 3) return 0;
-  const uint8_t status = wirePort.read();
-  const uint16_t msb = wirePort.read();
-  const uint16_t lsb = wirePort.read();
-  if (status & 0x20) {
-    magStatus = (status & 0x10) ? 2 : ((status & 0x08) ? 3 : 1);
+  if (wirePort.endTransmission() != 0) {
+    return 0;
   }
-  angleDeg = (((msb & 0x0F) << 8) | lsb) * 360.0f / 4096.0f;
-  return 1;
+
+  wirePort.requestFrom((uint8_t)0x36, (uint8_t)1);
+  if (wirePort.available() < 1) {
+    return 0;
+  }
+  uint8_t stat = wirePort.read();
+  bool md = (stat & 0x20) != 0; // Magnet Detected
+  bool ml = (stat & 0x10) != 0; // Magnet Low
+  bool mh = (stat & 0x08) != 0; // Magnet High
+
+  if (!md)      magStatus = 0;
+  else if (ml)  magStatus = 2; // Débil
+  else if (mh)  magStatus = 3; // Fuerte
+  else          magStatus = 1; // Óptimo (OK)
+
+  // 2. Leer Ángulo Bruto (Registros 0x0C y 0x0D - 12 bits)
+  wirePort.beginTransmission(0x36);
+  wirePort.write(0x0C);
+  if (wirePort.endTransmission() != 0) return 0;
+
+  wirePort.requestFrom((uint8_t)0x36, (uint8_t)2);
+  if (wirePort.available() >= 2) {
+    uint16_t msb = wirePort.read();
+    uint16_t lsb = wirePort.read();
+    uint16_t raw = ((msb & 0x0F) << 8) | lsb;
+    angleDeg = (raw * 360.0f) / 4096.0f;
+    return 1;
+  }
+  return 0;
 }
 
 void updateHombroSensor() {
   float raw = 0.0f;
   uint8_t magnet = 0;
   const bool linkOK = readAS5600(I2C_Hombro, raw, magnet) != 0;
-  hombroMagStatus = magnet;
   if (linkOK) {
-    hombroRawDeg = raw;
-    hombroI2CFailures = 0;
-  } else if (hombroI2CFailures < 255) {
-    ++hombroI2CFailures;
+    hombroMagStatus = magnet;
+    if (magnet > 0) {
+      hombroRawDeg = raw;
+    }
   }
-  hombroFeedback.sample(raw, linkOK, magnet, millis(), hombroInMotion || !steppersEnabled);
-  if (hombroFeedback.ready(millis())) {
+
+  const bool accepted = hombroFeedback.sample(raw, linkOK, magnet, millis(), hombroInMotion || !steppersEnabled);
+  if (hombroFeedback.initialized()) {
     hombroFilteredRaw = hombroFeedback.angle();
     float angle = hombroFilteredRaw - hombroZeroOffset;
     if (invertSensorHombro) angle = -angle;
     hombroCalibratedDeg = normalizeAngle(angle);
-  }
-  if (!hombroFeedback.motionAllowed(millis())) {
-    hombroInMotion = false;
-    closedLoopStepsSinceCheck = 0;
-    if (!hombroFeedback.ready(millis())) {
-      // Solo descartar destino si el sensor realmente se perdió (>500 ms), no por micro-cortes de señal débil.
-      targetAngleHombro = hombroCalibratedDeg;
-      hombroNewTargetPending = false;
+    if (accepted && hombroHomeCalibrated) {
+      stepperHombroOpenLoop.currentStep = (long)round(hombroCalibratedDeg * stepsPerDeg);
     }
   }
 }
 
 void pollHombroSensor() {
   const unsigned long now = micros();
-  // Seguir muestreando aun sin imán, con fallo o con drivers desenergizados.
-  const unsigned long period = hombroFeedback.ready(millis()) ? 4000UL : 20000UL;
-  if (now - lastSensorReadMicros >= period) {
+  if (now - lastSensorReadMicros >= 4000UL) {
     lastSensorReadMicros = now;
     updateHombroSensor();
-  }
-  hombroFeedback.tick(millis());
-  // Auto-desbloqueo seguro tras pausa por atasco/divergencia (el objetivo ya quedó igualado al ángulo actual)
-  if ((hombroFeedback.fault() == shoulder::Fault::Stalled ||
-       hombroFeedback.fault() == shoulder::Fault::Divergence) &&
-      (uint32_t)(millis() - lastMotionFaultMillis) >= 1200UL) {
-    hombroFeedback.clearMotionFault();
-  }
-  // Solo errores del bus requieren reinicializar I2C; ausencia de imán no.
-  if (hombroI2CFailures >= 3 && millis() - lastI2CRecoveryMillis >= 500) {
-    lastI2CRecoveryMillis = millis();
-    I2C_Hombro.end();
-    I2C_Hombro.begin(PIN_SDA_HOMBRO, PIN_SCL_HOMBRO, 100000);
-    I2C_Hombro.setTimeOut(5);
-    configureAS5600SiliconFilter(I2C_Hombro);
-    hombroI2CFailures = 0;
   }
 }
 
 void holdHombroOnFault(shoulder::Fault fault) {
-  hombroFeedback.trip(fault);
-  lastMotionFaultMillis = millis();
   hombroInMotion = false;
   hombroNewTargetPending = false;
-  targetAngleHombro = hombroCalibratedDeg;
   closedLoopStepsSinceCheck = 0;
-  Serial.print("FAULT:H:");
-  Serial.println(shoulder::faultName(fault));
+  lastHombroStopMillis = millis();
+  if (fault == shoulder::Fault::Divergence) {
+    hombroFeedback.trip(fault);
+  }
 }
 
 // ==========================================
@@ -262,13 +257,17 @@ void holdHombroOnFault(shoulder::Fault fault) {
 // ==========================================
 
 void setSteppersEnabled(bool enable) {
-  if (enable != steppersEnabled) {
-    targetAngleHombro = hombroCalibratedDeg;
-    hombroInMotion = false;
-    closedLoopStepsSinceCheck = 0;
-  }
+  bool wasEnabled = steppersEnabled;
   steppersEnabled = enable;
   digitalWrite(PIN_EN_STEPPERS, enable ? LOW : HIGH);
+  if (!enable) {
+    hombroInMotion = false;
+    hombroNewTargetPending = false;
+  } else if (!wasEnabled) {
+    targetAngleHombro = hombroCalibratedDeg;
+    stepperHombroOpenLoop.currentStep = (long)round(hombroCalibratedDeg * stepsPerDeg);
+    stepperHombroOpenLoop.targetStep = stepperHombroOpenLoop.currentStep;
+  }
 }
 
 inline void stepOneAxis(StepperAxis &st) {
@@ -317,8 +316,15 @@ void updateClosedLoopHombro() {
     return;
   }
 
-  // Sin señal fresca/calibrada no se permiten pasos, tampoco en lazo abierto.
-  if (!hombroHomeCalibrated || !hombroFeedback.motionAllowed(millis())) {
+  // Respaldo continuo en lazo abierto si falta Home o hay corte prolongado del sensor,
+  // evitando bloqueos o desincronización de la cinemática.
+  if (!hombroHomeCalibrated || !hombroFeedback.ready(millis())) {
+    hombroInMotion = false;
+    stepOneAxis(stepperHombroOpenLoop);
+    return;
+  }
+
+  if (hombroFeedback.fault() != shoulder::Fault::None) {
     hombroInMotion = false;
     return;
   }
@@ -355,23 +361,23 @@ void updateClosedLoopHombro() {
 
   if (hombroInMotion) {
     // -------------------------------------------------------------
-    // PROTECCIÓN DE SEGURIDAD (Cada 120 micropasos ≈ 4.5° de mando)
+    // PROTECCIÓN DE SEGURIDAD (Cada 150 micropasos ≈ 5.6° de mando)
     // -------------------------------------------------------------
-    if (closedLoopStepsSinceCheck >= 120) {
+    if (closedLoopStepsSinceCheck >= 150) {
       closedLoopStepsSinceCheck = 0;
 
       float prevAbsError = abs(lastCheckError);
-      // 1. Detección de Desbocamiento Anómalo (El error creció en vez de reducirse en > 8°)
-      if (absError > prevAbsError + 8.0f) {
+      // 1. Detección de Desbocamiento Anómalo (El error creció en vez de reducirse en > 10°)
+      if (absError > prevAbsError + 10.0f) {
         holdHombroOnFault(shoulder::Fault::Divergence);
         return;
       }
 
-      // 2. Detección de Sensor Bloqueado / Imán Desprendido (360 pasos sin cambio apreciable)
+      // 2. Detección de atasco mecánico sin bloqueo permanente ante señal débil
       float deltaAngle = fabsf(shoulder::delta(hombroCalibratedDeg, lastCheckAngle));
-      if (deltaAngle < 0.25f) {
+      if (deltaAngle < 0.20f) {
         stallDetectionCount++;
-        if (stallDetectionCount >= 3) {
+        if (stallDetectionCount >= 4) {
           holdHombroOnFault(shoulder::Fault::Stalled);
           return;
         }
@@ -485,7 +491,7 @@ void processCommand(String &cmd) {
       updateHombroSensor();
       delay(5);
     }
-    if (!hombroFeedback.ready(millis())) {
+    if (!hombroFeedback.initialized()) {
       Serial.println("ERR:HOME:SENSOR_NOT_READY");
       return;
     }
@@ -494,7 +500,11 @@ void processCommand(String &cmd) {
         : normalizeAngle(hombroFilteredRaw - 90.0f);
     saveHomeOffsetToNVS(newOffset);
     targetAngleHombro = hombroCalibratedDeg = 90.0f;
+    stepperHombroOpenLoop.currentStep = (long)round(90.0f * stepsPerDeg);
+    stepperHombroOpenLoop.targetStep = stepperHombroOpenLoop.currentStep;
     hombroInMotion = false;
+    hombroNewTargetPending = false;
+    lastHombroStopMillis = millis();
     closedLoopStepsSinceCheck = stallDetectionCount = 0;
     hombroFeedback.rearm(millis());
     Serial.println("OK:HOME_SAVED_NVS:90.0");
@@ -502,25 +512,23 @@ void processCommand(String &cmd) {
   }
 
   if (cmd == "REARM_H") {
-    if (!hombroHomeCalibrated || !hombroFeedback.rearm(millis())) {
-      Serial.println("ERR:REARM_H:SENSOR_OR_HOME_NOT_READY");
-      return;
-    }
-    targetAngleHombro = hombroCalibratedDeg;
+    hombroFeedback.rearm(millis());
     hombroInMotion = false;
     closedLoopStepsSinceCheck = stallDetectionCount = 0;
+    stepperHombroOpenLoop.targetStep = (long)round(targetAngleHombro * stepsPerDeg);
     Serial.println("OK:REARM_H");
     return;
   }
 
   // 4. Inversión de Sentido en Tándem (Mantiene siempre lazo cerrado estable)
   if (cmd == "INV_DIR:1" || cmd == "INV_DIR") {
-    if (steppersEnabled || !hombroFeedback.ready(millis())) {
+    if (steppersEnabled || !hombroFeedback.initialized()) {
       Serial.println("ERR:INV_DIR:DISABLE_STEPPERS_AND_CHECK_SENSOR");
       return;
     }
     dirInvertHombro = !dirInvertHombro;
     invertSensorHombro = dirInvertHombro;
+    stepperHombroOpenLoop.invert = dirInvertHombro;
     prefs.begin("robot_arm", false);
     prefs.putBool("h_inv", dirInvertHombro);
     prefs.end();
@@ -532,6 +540,8 @@ void processCommand(String &cmd) {
     }
     saveHomeOffsetToNVS(hombroZeroOffset);
     targetAngleHombro = hombroCalibratedDeg;
+    stepperHombroOpenLoop.currentStep = (long)round(hombroCalibratedDeg * stepsPerDeg);
+    stepperHombroOpenLoop.targetStep = stepperHombroOpenLoop.currentStep;
     Serial.print("OK:INVERT_DIR=");
     Serial.println(dirInvertHombro ? "INVERTIDO" : "NORMAL");
     return;
@@ -561,13 +571,10 @@ void processCommand(String &cmd) {
   // 7. Ajuste Fino en Grados: JOG_DEG:H:<delta>
   if (cmd.startsWith("JOG_DEG:H:")) {
     hombroFeedback.clearMotionFault();
-    if (!hombroHomeCalibrated || !hombroFeedback.motionAllowed(millis())) {
-      Serial.println("ERR:H:SENSOR_REARM_REQUIRED");
-      return;
-    }
     float delta = cmd.substring(10).toFloat();
     if (!isfinite(delta)) return;
     targetAngleHombro = constrain(targetAngleHombro + delta, 0.0f, 180.0f);
+    stepperHombroOpenLoop.targetStep = (long)round(targetAngleHombro * stepsPerDeg);
     hombroNewTargetPending = true;
     Serial.print("OK:JOG_DEG:H:TARGET=");
     Serial.println(targetAngleHombro, 2);
@@ -598,14 +605,11 @@ void processCommand(String &cmd) {
         stepperBase.targetStep = (long)round(targetAngleBase * stepsPerDeg);
         break;
 
-      case 'H': // Hombro NEMA 17 (Lazo Cerrado)
+      case 'H': // Hombro NEMA 17 (Lazo Cerrado con respaldo en Lazo Abierto)
         hombroFeedback.clearMotionFault();
-        if (!hombroHomeCalibrated || !hombroFeedback.motionAllowed(millis())) {
-          Serial.println("ERR:H:SENSOR_REARM_REQUIRED");
-          break;
-        }
         if (!isfinite(val) || val < 0 || val > 180) break;
         targetAngleHombro = val;
+        stepperHombroOpenLoop.targetStep = (long)round(val * stepsPerDeg);
         hombroNewTargetPending = true;
         break;
 
@@ -654,8 +658,7 @@ void setup() {
   setSteppersEnabled(false);
 
   // 2. Inicializar bus I2C secundario (Wire1) a 400 kHz
-  I2C_Hombro.begin(PIN_SDA_HOMBRO, PIN_SCL_HOMBRO, 100000);
-  I2C_Hombro.setTimeOut(5);
+  I2C_Hombro.begin(PIN_SDA_HOMBRO, PIN_SCL_HOMBRO, 400000);
   delay(50);
 
   // 3. Configurar filtro de silicio interno en el chip AS5600 (Slow Filter 16x + Histéresis 3 LSB)
@@ -663,22 +666,28 @@ void setup() {
 
   // 4. Cargar calibración persistente de Home y sentido de giro desde memoria Flash (NVS)
   loadHomeOffsetFromNVS();
+  stepperHombroOpenLoop.invert = dirInvertHombro;
 
-  // 5. Precalentamiento y cebado del filtro EMA con 20 lecturas consecutivas (200 ms)
+  // 5. Precalentamiento y cebado del filtro con 25 lecturas consecutivas (250 ms)
   // Garantiza que el ángulo medido esté completamente asentado antes de mover o retener el motor
-  for (int i = 0; i < 20; i++) {
+  for (int i = 0; i < 25; i++) {
     updateHombroSensor();
     delay(10);
   }
 
   // Retener la postura medida, sin buscar automáticamente Home al arrancar.
+  if (!hombroFeedback.initialized()) {
+    hombroCalibratedDeg = 90.0f;
+  }
   targetAngleHombro = hombroCalibratedDeg;
+  stepperHombroOpenLoop.currentStep = (long)round(hombroCalibratedDeg * stepsPerDeg);
+  stepperHombroOpenLoop.targetStep = stepperHombroOpenLoop.currentStep;
   hombroInMotion = false;
   closedLoopStepsSinceCheck = 0;
   if (hombroFeedback.ready(millis()) && hombroHomeCalibrated) {
     Serial.println("[ARRANQUE] Sensor estable; hombro reteniendo su postura actual.");
   } else {
-    Serial.println("[ARRANQUE] Hombro bloqueado: revisar sensor/Home; no hay fallback sin sensor.");
+    Serial.println("[ARRANQUE] Hombro en respaldo por lazo abierto (sin bloquear cinemática).");
   }
 
   // 7. Configuración de Servomotores (ESP32PWM)
@@ -710,10 +719,10 @@ void setup() {
 }
 
 void loop() {
-  // 1. Control de motores (Lazo cerrado con histéresis y protección de seguridad)
+  // 1. Control de motores (Lazo cerrado con histéresis y respaldo en lazo abierto)
   updateSteppers();
 
-  // 2. Procesamiento serial de comandos
+  // 2. Procesamiento serial de comandos (sin alterar frecuencia fija de muestreo)
   while (Serial.available() > 0) {
     char c = (char)Serial.read();
     if (c == '\n' || c == '\r') {
@@ -726,7 +735,6 @@ void loop() {
         serialBuffer += c;
       }
     }
-    updateSteppers();
   }
 
   // 3. Telemetría periódica hacia la PC cada 100 ms (10 Hz)
@@ -742,8 +750,7 @@ void loop() {
     Serial.print(":VALID:");
     Serial.print(hombroFeedback.ready(nowMs) ? "1" : "0");
     Serial.print(":FAULT:");
-    Serial.print(!hombroHomeCalibrated && hombroFeedback.fault() == shoulder::Fault::None
-                 ? "HOME_REQUIRED" : shoulder::faultName(hombroFeedback.fault()));
+    Serial.print(shoulder::faultName(hombroFeedback.fault()));
     Serial.print(":CALIB:");
     Serial.println(hombroHomeCalibrated ? "1" : "0");
   }

@@ -1,6 +1,7 @@
 import numpy as np
 import random
 import time
+from config import JOINT_LIMITS
 
 class Node:
     def __init__(self, q, parent=None):
@@ -15,6 +16,8 @@ class RRT:
 
     def plan(self, start_q, goal_q):
         """Encuentra una ruta segura desde start_q a goal_q esquivando obstáculos."""
+        if not self._within_limits(start_q) or not self._within_limits(goal_q):
+            return None
         
         # Validar que inicio y destino sean seguros
         if self.ce.is_collision(*start_q):
@@ -23,6 +26,8 @@ class RRT:
         if self.ce.is_collision(*goal_q):
             print("[RRT] Error: El destino está dentro de un obstáculo o es inalcanzable.")
             return None
+        if not self._check_edge(start_q, goal_q):
+            return [tuple(start_q), tuple(goal_q)]
             
         tree = [Node(start_q)]
         start_time = time.time()
@@ -32,8 +37,8 @@ class RRT:
             if random.random() < 0.15:
                 q_rand = goal_q
             else:
-                q_rand = (random.uniform(0, 180), random.uniform(0, 180), 
-                          random.uniform(0, 180), random.uniform(0, 180))
+                q_rand = tuple(random.uniform(JOINT_LIMITS[k]['min'], JOINT_LIMITS[k]['max'])
+                               for k in ('B', 'H', 'C', 'P'))
                           
             # 2. Nodo más cercano
             nearest_idx = self._get_nearest(tree, q_rand)
@@ -86,6 +91,8 @@ class RRT:
 
     def _check_edge(self, q1, q2, steps=10):
         """Verifica si el camino recto entre q1 y q2 es seguro interpolando."""
+        if not self._within_limits(q1) or not self._within_limits(q2):
+            return True
         q1_np = np.array(q1)
         q2_np = np.array(q2)
         dist = np.linalg.norm(q2_np - q1_np)
@@ -96,6 +103,27 @@ class RRT:
             if self.ce.is_collision(*q_t):
                 return True # Hay colisión
         return False
+
+    @staticmethod
+    def _within_limits(q):
+        return len(q) == 4 and all(np.isfinite(v) and JOINT_LIMITS[k]['min'] <= v <= JOINT_LIMITS[k]['max']
+                                   for k, v in zip(('B', 'H', 'C', 'P'), q))
+
+    @staticmethod
+    def interpolate_path(path, max_step=2.0, joint_keys=('B', 'H', 'C', 'P')):
+        """Densifica rutas sin introducir saltos articulares entre waypoints."""
+        if not path or not np.isfinite(max_step) or max_step <= 0:
+            return []
+        if any(len(q) != len(joint_keys) or any(k not in JOINT_LIMITS or not np.isfinite(v) or
+                   not JOINT_LIMITS[k]['min'] <= v <= JOINT_LIMITS[k]['max']
+                   for k, v in zip(joint_keys, q)) for q in path):
+            return []
+        result = [tuple(path[0])]
+        for start, end in zip(path, path[1:]):
+            start, end = np.asarray(start, dtype=float), np.asarray(end, dtype=float)
+            steps = max(1, int(np.ceil(np.max(np.abs(end - start)) / max_step)))
+            result.extend(tuple(start + (end - start) * t / steps) for t in range(1, steps + 1))
+        return result
 
     def _extract_path(self, tree):
         path = []

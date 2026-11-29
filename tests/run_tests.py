@@ -28,14 +28,14 @@ class TestRoboticsStack(unittest.TestCase):
         self.assertIsInstance(z, (float, int))
 
         # Test IK analítica con punto alcanzable
-        sol = kin.inverse_kinematics(x=150.0, y=0.0, z=100.0, pitch_deg=-30.0)
-        if sol is not None:
-            s1, s2, s3, s4 = sol
-            self.assertTrue(0 <= s1 <= 180)
+        target = kin.get_ee_pose(0, 45, 60, 60)
+        sol = kin.inverse_kinematics(*target)
+        self.assertIsNotNone(sol)
+        self.assertTrue(kin.solution_within_tolerance(sol, target))
 
     def test_robot_state_limits_clamping(self):
         state = RobotState()
-        b, h, c = state.validate_and_clamp_angles(-50, 200, 300)
+        b, h, c = state.validate_and_clamp_angles(-500, 200, 300)
         self.assertEqual(b, state.limits.base_min)
         self.assertEqual(h, state.limits.hombro_max)
         self.assertEqual(c, state.limits.codo_max)

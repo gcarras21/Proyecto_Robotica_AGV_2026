@@ -8,6 +8,11 @@ from config import JOINT_LIMITS
 
 
 class Kinematics:
+    IK_POSITION_TOL = 1.0  # mm, comprobados con FK antes de aceptar DLS
+    IK_ANGLE_TOL = 2.0     # grados de pitch
+    JOINT_KEYS = ('B', 'H', 'C', 'P')
+    _EPS = 1e-7
+
     def __init__(self):
         # Medidas físicas reales del brazo en mm (calibradas en banco físico)
         self.L1 = 60.0   # Altura Base al eje del Hombro NEMA 17
@@ -81,7 +86,25 @@ class Kinematics:
         T05[:3, :3] = R
         T05[:3, 3] = [x_ee, y_ee, z_ee]
         
-        return {'T05': T05}
+        # Marcos acumulados y relativos para ambos visores. El codo se modela
+        # con orientación absoluta: no sumar otra vez el ángulo del hombro.
+        points = self.forward_kinematics(s1, s2, s3, s4, s5)
+        _, q2, forearm, tool, _ = self.servo_to_math_angles(s1, s2, s3, s4, s5)
+
+        def frame(position, angle):
+            c, s = math.cos(angle), math.sin(angle)
+            transform = np.eye(4)
+            transform[:3, :3] = Rz @ np.array([[c, 0, -s], [0, 1, 0], [s, 0, c]])
+            transform[:3, 3] = position
+            return transform
+
+        frames = [np.eye(4), frame(points[1], 0),
+                  frame(points[3], q2 - self.phi0), frame(points[4], forearm),
+                  frame(points[4], tool), T05]
+        matrices = {f'T0{i}': frames[i] for i in range(1, 6)}
+        for i in range(1, 5):
+            matrices[f'T{i}{i+1}'] = np.linalg.inv(frames[i]) @ frames[i+1]
+        return matrices
 
     def forward_kinematics(self, s1, s2, s3, s4, s5=90):
         """
@@ -141,71 +164,83 @@ class Kinematics:
         y_ee = r_ee * math.sin(q1)
         return x_ee, y_ee, z_ee, pitch_deg
 
-    def inverse_kinematics(self, x, y, z, pitch_deg):
-        """
-        Cinemática Inversa Analítica Exacta.
-        Retorna (s1, s2, s3, s4) dentro de límites o None si es inalcanzable.
-        """
+    def valid_joint_angles(self, angles):
+        """Valida B/H/C/P sin ampliar los límites mecánicos."""
+        return len(angles) == 4 and all(
+            math.isfinite(v) and JOINT_LIMITS[k]['min'] <= v <= JOINT_LIMITS[k]['max']
+            for k, v in zip(self.JOINT_KEYS, angles)
+        )
+
+    def solution_within_tolerance(self, angles, target, tol_pos=None, tol_ang=None):
+        """La aceptación siempre incluye límites, posición Y orientación."""
+        if not self.valid_joint_angles(angles) or not all(math.isfinite(v) for v in target):
+            return False
+        actual = self.get_ee_pose(*angles)
+        pos_error = math.dist(actual[:3], target[:3])
+        angle_error = abs(actual[3] - target[3])
+        return (pos_error <= (self.IK_POSITION_TOL if tol_pos is None else tol_pos) and
+                angle_error <= (self.IK_ANGLE_TOL if tol_ang is None else tol_ang))
+
+    def _equivalent_angles(self, angle, key):
+        limits = JOINT_LIMITS[key]
+        first = math.ceil((limits['min'] - angle - self._EPS) / 360.0)
+        last = math.floor((limits['max'] - angle + self._EPS) / 360.0)
+        return [max(limits['min'], min(limits['max'], angle + 360.0 * turn))
+                for turn in range(first, last + 1)]
+
+    def inverse_kinematics_solutions(self, x, y, z, pitch_deg, seed=None):
+        """Enumera las ramas geométricas válidas, sin redondear las articulaciones."""
+        target = (x, y, z, pitch_deg)
+        if not all(math.isfinite(v) for v in target):
+            return []
+        if not (90 - JOINT_LIMITS['C']['max'] - JOINT_LIMITS['P']['max'] - self._EPS
+                <= pitch_deg <= 90 - JOINT_LIMITS['C']['min'] - JOINT_LIMITS['P']['min'] + self._EPS):
+            return []
+        reference = seed if seed is not None else tuple(JOINT_LIMITS[k]['init'] for k in self.JOINT_KEYS)
+        if not self.valid_joint_angles(reference):
+            return []
         pitch_rad = math.radians(pitch_deg)
-        q1 = math.atan2(y, x)
-        s1 = math.degrees(q1)
-        
-        r = math.sqrt(x**2 + y**2)
-        r_wrist = r - self.L5 * math.cos(pitch_rad)
-        z_wrist = z - self.L5 * math.sin(pitch_rad)
-        
-        dr = r_wrist
-        dz = z_wrist - self.L1
-        D = math.sqrt(dr**2 + dz**2)
-        
+        radius = math.hypot(x, y)
+        azimuth = math.degrees(math.atan2(y, x)) if radius > self._EPS else reference[0]
+        dz = z - self.L5 * math.sin(pitch_rad) - self.L1
         max_reach = self.L2 + self.L3
         min_reach = abs(self.L2 - self.L3)
-        
-        if D > max_reach:
-            if D - max_reach < 1.0:
-                D = max_reach
-            else:
-                return None
-        if D < min_reach:
-            return None
-            
-        cos_gamma1 = (self.L2**2 + D**2 - self.L3**2) / (2.0 * self.L2 * D)
-        cos_gamma1 = max(-1.0, min(1.0, cos_gamma1))
-        gamma1 = math.acos(cos_gamma1)
-        
-        phi = math.atan2(dz, dr)
-        
-        b_min, b_max = JOINT_LIMITS['B']['min'], JOINT_LIMITS['B']['max']
-        h_min, h_max = JOINT_LIMITS['H']['min'], JOINT_LIMITS['H']['max']
-        c_min, c_max = JOINT_LIMITS['C']['min'], JOINT_LIMITS['C']['max']
-        p_min, p_max = JOINT_LIMITS['P']['min'], JOINT_LIMITS['P']['max']
-        
-        best_sol = None
-        # Probar configuraciones: codo arriba (-1) y codo abajo (+1)
-        for sign in [-1, 1]:
-            theta_sc = phi + sign * gamma1
-            q2 = theta_sc + self.phi0
-            s2 = 180.0 - math.degrees(q2)
-            
-            r_codo = self.L2 * math.cos(theta_sc)
-            z_codo = self.L1 + self.L2 * math.sin(theta_sc)
-            
-            dr_forearm = r_wrist - r_codo
-            dz_forearm = z_wrist - z_codo
-            theta_forearm = math.atan2(dz_forearm, dr_forearm)
-            s3 = 90.0 - math.degrees(theta_forearm)
-            
-            # Ángulo relativo de muñeca pitch: theta_gripper = theta_forearm - s4 => s4 = theta_forearm - pitch
-            s4 = math.degrees(theta_forearm) - pitch_deg
-            
-            if (b_min - 2 <= s1 <= b_max + 2 and
-                h_min - 2 <= s2 <= h_max + 2 and
-                c_min - 2 <= s3 <= c_max + 2 and
-                p_min - 2 <= s4 <= p_max + 2):
-                best_sol = (int(round(s1)), int(round(s2)), int(round(s3)), int(round(s4)))
-                break
-                
-        return best_sol
+        solutions = []
+        # El TCP puede quedar detrás del eje de la base: conservar el radio
+        # con signo evita perder posturas alcanzables al usar siempre hypot.
+        for radial_sign in (1, -1):
+            bases = self._equivalent_angles(azimuth + (180 if radial_sign < 0 else 0), 'B')
+            dr = radial_sign * radius - self.L5 * math.cos(pitch_rad)
+            distance = math.hypot(dr, dz)
+            if distance < min_reach - self._EPS or distance > max_reach + self._EPS or distance < self._EPS:
+                continue
+            distance = max(min_reach, min(max_reach, distance))
+            cosine = (self.L2**2 + distance**2 - self.L3**2) / (2 * self.L2 * distance)
+            gamma = math.acos(max(-1.0, min(1.0, cosine)))
+            phi = math.atan2(dz, dr)
+            for sign in (-1, 1):
+                theta = phi + sign * gamma
+                shoulder = 180 - math.degrees(theta + self.phi0)
+                forearm = math.atan2(dz - self.L2 * math.sin(theta), dr - self.L2 * math.cos(theta))
+                elbow = 90 - math.degrees(forearm)
+                wrist = math.degrees(forearm) - pitch_deg
+                for base in bases:
+                    for h in self._equivalent_angles(shoulder, 'H'):
+                        raw = (base, h, elbow, wrist)
+                        if not all(JOINT_LIMITS[k]['min'] - self._EPS <= v <= JOINT_LIMITS[k]['max'] + self._EPS
+                                   for k, v in zip(self.JOINT_KEYS, raw)):
+                            continue
+                        candidate = tuple(max(JOINT_LIMITS[k]['min'], min(JOINT_LIMITS[k]['max'], v))
+                                          for k, v in zip(self.JOINT_KEYS, raw))
+                        if self.solution_within_tolerance(candidate, target, 1e-5, 1e-5):
+                            solutions.append(candidate)
+        return solutions
+
+    def inverse_kinematics(self, x, y, z, pitch_deg, seed=None):
+        """Selecciona la rama más cercana a la postura actual (o Home)."""
+        solutions = self.inverse_kinematics_solutions(x, y, z, pitch_deg, seed)
+        reference = seed if seed is not None else tuple(JOINT_LIMITS[k]['init'] for k in self.JOINT_KEYS)
+        return min(solutions, key=lambda q: math.dist(q, reference)) if solutions else None
 
     def clamp(self, v, vmin, vmax):
         return max(vmin, min(vmax, v))
@@ -231,6 +266,10 @@ class Kinematics:
     def inverse_kinematics_dls(self, Xt, Yt, Zt, Pt, s1_seed, s2_seed, s3_seed, s4_seed, max_iters=100, tol_pos=1.0, tol_ang=2.0):
         """Algoritmo Numérico Damped Least Squares (DLS)."""
         s = np.array([s1_seed, s2_seed, s3_seed, s4_seed], dtype=float)
+        if not all(math.isfinite(v) for v in (Xt, Yt, Zt, Pt, *s)):
+            return (None, None, None, None, float('inf'), float('inf'))
+        s = np.clip(s, [JOINT_LIMITS[k]['min'] for k in self.JOINT_KEYS],
+                    [JOINT_LIMITS[k]['max'] for k in self.JOINT_KEYS])
         best_cost = None
         best_err_pos = None
         best_err_ang = None
@@ -263,7 +302,7 @@ class Kinematics:
             Jt = J.T
             
             try:
-                ds = np.linalg.inv(Jt @ J + (lam**2)*np.eye(4)) @ Jt @ e
+                ds = np.linalg.solve(Jt @ J + (lam**2)*np.eye(4), Jt @ e)
             except np.linalg.LinAlgError:
                 break
                 
@@ -286,7 +325,11 @@ class Kinematics:
         Si la solución analítica está en singularidad o fuera de límites, recurre a DLS numérico.
         """
         # 1. Intentar analítica exacta (0 ms)
-        sol_ana = self.inverse_kinematics(x, y, z, pitch)
+        target = (x, y, z, pitch)
+        reference = (seed_s1, seed_s2, seed_s3, seed_s4)
+        if not all(math.isfinite(v) for v in target) or not self.valid_joint_angles(reference):
+            return None
+        sol_ana = self.inverse_kinematics(x, y, z, pitch, seed=reference)
         if sol_ana is not None:
             return sol_ana
             
@@ -309,6 +352,8 @@ class Kinematics:
             if res[0] is None:
                 continue
             s1_new, s2_new, s3_new, s4_new, err_pos, err_ang = res
+            if not self.solution_within_tolerance((s1_new, s2_new, s3_new, s4_new), target):
+                continue
             
             ds1 = s1_new - seed_s1
             ds2 = s2_new - seed_s2
@@ -322,9 +367,27 @@ class Kinematics:
                 best_cost = cost
                 best_sol = (s1_new, s2_new, s3_new, s4_new, err_pos, err_ang)
                 
-        if best_sol and best_sol[4] < 15.0:
-            return int(round(best_sol[0])), int(round(best_sol[1])), int(round(best_sol[2])), int(round(best_sol[3]))
+        if best_sol:
+            return tuple(float(v) for v in best_sol[:4])
             
+        return None
+
+    def inverse_kinematics_jog(self, angles, dx, dy, dz, max_joint_step=8.0):
+        """Paso de mando desde la FK actual; reduce el paso al llegar a un borde.
+
+        Conserva pitch y rechaza cambios de rama o vueltas de base que exijan
+        saltos grandes. No acumula objetivos rechazados fuera del alcance.
+        """
+        if not self.valid_joint_angles(angles) or not all(math.isfinite(v) for v in (dx, dy, dz)):
+            return None
+        x, y, z, pitch = self.get_ee_pose(*angles)
+        for fraction in (1.0, 0.5, 0.25, 0.125, 0.0625):
+            target = (x + dx * fraction, y + dy * fraction, z + dz * fraction, pitch)
+            # La geometría analítica es completa para este brazo. En jogging
+            # no aceptar aproximaciones DLS que consuman pasos pequeños.
+            solution = self.inverse_kinematics(*target, seed=angles)
+            if solution is not None and max(abs(a-b) for a, b in zip(solution, angles)) <= max_joint_step:
+                return solution
         return None
 
     def inverse_kinematics_auto_pitch(self, x, y, z):

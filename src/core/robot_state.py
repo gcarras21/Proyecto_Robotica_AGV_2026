@@ -4,23 +4,28 @@ RobotState: Modela los datos de articulación, límites mecánicos y telemetría
 
 from dataclasses import dataclass, field
 from typing import List, Tuple
+from config import JOINT_LIMITS
+from .kinematics import Kinematics
 
 @dataclass
 class RobotLimits:
-    base_min: float = 0.0
-    base_max: float = 180.0
-    hombro_min: float = 15.0
-    hombro_max: float = 165.0
-    codo_min: float = 10.0
-    codo_max: float = 170.0
+    base_min: float = JOINT_LIMITS['B']['min']
+    base_max: float = JOINT_LIMITS['B']['max']
+    hombro_min: float = JOINT_LIMITS['H']['min']
+    hombro_max: float = JOINT_LIMITS['H']['max']
+    codo_min: float = JOINT_LIMITS['C']['min']
+    codo_max: float = JOINT_LIMITS['C']['max']
 
 @dataclass
 class RobotState:
     # Ángulos articulares actuales en grados: [Base, Hombro, Codo]
-    joint_angles: List[float] = field(default_factory=lambda: [90.0, 90.0, 90.0])
+    joint_angles: List[float] = field(default_factory=lambda: [float(JOINT_LIMITS[k]['init']) for k in ('B', 'H', 'C')])
+    pitch_angle: float = JOINT_LIMITS['P']['init']
+    roll_angle: float = JOINT_LIMITS['Y']['init']
     
     # Coordenadas cartesianas calculadas del extremo (End-Effector) en mm: (X, Y, Z)
-    cartesian_pos: Tuple[float, float, float] = (0.0, 150.0, 100.0)
+    cartesian_pos: Tuple[float, float, float] = field(default_factory=lambda: Kinematics().get_ee_pose(
+        *(JOINT_LIMITS[k]['init'] for k in ('B', 'H', 'C', 'P', 'Y')))[:3])
     
     # Estado operativo
     is_connected: bool = False

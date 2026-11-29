@@ -113,13 +113,13 @@ class DualOperatorController:
 
         return self.arm.set_joint_angles(base, hombro, codo)
 
-    def arm_move_cartesian(self, x: float, y: float, z: float) -> bool:
+    def arm_move_cartesian(self, x: float, y: float, z: float, pitch_deg: float = 0.0) -> bool:
         """El operador del brazo intenta mover a coordenadas cartesianas."""
-        if not self.arm_control_enabled_by_car:
+        if not self.arm_control_enabled_by_car or self.is_autonomous_active:
             self._notify("arm_rejected", "Acción bloqueada: Permiso de brazo desactivado por Operador 1.")
             return False
 
-        return self.arm.move_to_cartesian(x, y, z)
+        return self.arm.move_to_cartesian(x, y, z, pitch_deg)
 
     def arm_set_gripper(self, open_percentage: float):
         """Apertura de la pinza (0% cerrada, 100% abierta)."""

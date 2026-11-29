@@ -7,6 +7,7 @@ para que la interfaz gráfica (UI) solo dispare llamadas sin contener lógica de
 
 import time
 import threading
+import math
 from typing import List, Tuple, Callable
 from ..core.robot_state import RobotState
 from ..core.kinematics import Kinematics
@@ -45,11 +46,15 @@ class ArmController:
         """
         if self.state.is_emergency_stop:
             return False
+        if not all(math.isfinite(v) for v in (base, hombro, codo, pitch, yaw)):
+            return False
 
         b, h, c = self.state.validate_and_clamp_angles(base, hombro, codo)
         p = max(0.0, min(180.0, float(pitch)))
         y = max(0.0, min(180.0, float(yaw)))
         self.state.set_angles(b, h, c)
+        self.state.pitch_angle = p
+        self.state.roll_angle = y
         
         # Recalcular coordenadas cartesianas X, Y, Z usando get_ee_pose de Kinematics
         try:
@@ -67,27 +72,24 @@ class ArmController:
         """
         Calcula cinemática inversa y mueve el brazo al punto cartesiano objetivo.
         """
-        sol = self.kinematics.inverse_kinematics(x, y, z, pitch_deg)
-        if sol is None:
-            # Fallback a solver numérico DLS si el analítico no converge
-            try:
-                s1, s2, s3, s4 = [int(v) for v in self.state.joint_angles[:4]] if len(self.state.joint_angles) >= 4 else (90, 90, 90, 90)
-                dls_res = self.kinematics.inverse_kinematics_dls(x, y, z, pitch_deg, s1, s2, s3, s4)
-                if dls_res and dls_res[4] < 5.0: # Error de posicion < 5 mm
-                    sol = (int(dls_res[0]), int(dls_res[1]), int(dls_res[2]), int(dls_res[3]))
-            except Exception:
-                sol = None
+        if self.state.is_emergency_stop:
+            return False
+        seed = (*self.state.joint_angles[:3], self.state.pitch_angle)
+        sol = self.kinematics.inverse_kinematics_iterative(x, y, z, pitch_deg, *seed)
 
         if sol is None:
             return False # Punto inalcanzable
         
         b, h, c, p = sol
-        return self.set_joint_angles(b, h, c, p)
+        return self.set_joint_angles(b, h, c, p, self.state.roll_angle)
 
     def home(self):
         """Envía el brazo a su posición inicial segura de reposo."""
+        if self.state.is_emergency_stop:
+            return False
         self.bridge.send_home()
-        self.set_joint_angles(90.0, 90.0, 0.0, 90.0, 90.0)
+        from config import JOINT_LIMITS
+        self.set_joint_angles(*(JOINT_LIMITS[k]['init'] for k in ('B', 'H', 'C', 'P', 'Y')))
         self._notify_observers("status_message", "Brazo en posición Home")
 
     def emergency_stop(self):

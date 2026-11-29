@@ -1,6 +1,6 @@
 """
 Ventana Principal Industrial (MainWindow) - PyQt6.
-Sistema de Control y Monitoreo Unificado: Chasis Móvil AGV + Brazo Robótico 5/6 DOF.
+Sistema de Control: Chasis Móvil AGV + Brazo Robótico de 5 GDL y gripper.
 Renderizado por GPU a 60+ FPS, arquitectura multihilo y tema visual Tokyo Night.
 """
 
@@ -80,6 +80,11 @@ class IndustrialPendantWindow(QMainWindow):
         self.is_hardware_connected = False
         self.arm_authorized = True
         self.steppers_energized = True
+        self._emergency_stopped = False
+        self._trajectory_path = []
+        self._trajectory_timer = QTimer(self)
+        self._trajectory_timer.setInterval(40)
+        self._trajectory_timer.timeout.connect(self._advance_trajectory)
 
         # Timer para lectura periódica de telemetría serial (10 Hz)
         self.telemetry_timer = QTimer(self)
@@ -94,11 +99,10 @@ class IndustrialPendantWindow(QMainWindow):
         self.gamepad_worker.agv_drive_cmd.connect(self.on_agv_drive_cmd)
         self.gamepad_worker.arm_cartesian_cmd.connect(self.on_arm_cartesian_cmd)
         self.gamepad_worker.arm_wrist_cmd.connect(self.on_arm_wrist_cmd)
-        self.gamepad_worker.gripper_toggle_cmd.connect(self.toggle_gripper)
-        self.gamepad_worker.go_home_cmd.connect(self.go_home)
+        self.gamepad_worker.gripper_toggle_cmd.connect(self.on_arm_gripper_cmd)
+        self.gamepad_worker.go_home_cmd.connect(self.on_arm_home_cmd)
         self.gamepad_worker.arm_auth_changed.connect(self.on_arm_auth_changed)
         self.gamepad_worker.vision_pick_requested.connect(self.on_vision_pick_requested)
-        self.gamepad_worker.start()
 
         # =====================================================================
         # 3. CONSTRUCCIÓN DE LA INTERFAZ
@@ -107,6 +111,7 @@ class IndustrialPendantWindow(QMainWindow):
 
         # Actualizar cinemática inicial en el visor 3D
         self.update_robot_state()
+        self.gamepad_worker.start()
 
     def _init_ui(self):
         """Construye el layout principal con barra superior compacta, panel lateral y pestañas."""
@@ -152,7 +157,7 @@ class IndustrialPendantWindow(QMainWindow):
         title_box.setSpacing(0)
         lbl_title = QLabel("ANTIGRAVITY TEACH PENDANT")
         lbl_title.setObjectName("title_main")
-        lbl_sub = QLabel("Base Móvil AGV + Manipulador 6 DOF | Aesthetic Sunset 60 FPS")
+        lbl_sub = QLabel("Base Móvil AGV + Brazo de 5 GDL + Gripper | Aesthetic Sunset 60 FPS")
         lbl_sub.setObjectName("subtitle_main")
         title_box.addWidget(lbl_title)
         title_box.addWidget(lbl_sub)
@@ -221,6 +226,10 @@ class IndustrialPendantWindow(QMainWindow):
         btn_e_stop.setStyleSheet("background-color: #FF4D4F; color: #FFFFFF; font-weight: 800; font-size: 12px; border-radius: 6px; padding: 4px 14px;")
         btn_e_stop.clicked.connect(self.emergency_stop)
         layout.addWidget(btn_e_stop)
+        self.btn_resume_control = QPushButton("Rearmar control")
+        self.btn_resume_control.setEnabled(False)
+        self.btn_resume_control.clicked.connect(self.resume_manual_control)
+        layout.addWidget(self.btn_resume_control)
 
         return bar
 
@@ -252,17 +261,18 @@ class IndustrialPendantWindow(QMainWindow):
 
         grid_coords = QGridLayout()
         grid_coords.setSpacing(6)
-        self.spin_x = self._create_coord_spinbox(-300.0, 300.0, self.target_x, "X:")
-        self.spin_y = self._create_coord_spinbox(-300.0, 300.0, self.target_y, "Y:")
+        reach = math.ceil(self.kin.L2 + self.kin.L3 + self.kin.L5)
+        self.spin_x = self._create_coord_spinbox(-reach, reach, self.target_x, "X:")
+        self.spin_y = self._create_coord_spinbox(-reach, reach, self.target_y, "Y:")
         self.spin_z = self._create_coord_spinbox(-50.0, 450.0, self.target_z, "Z:")
-        self.spin_pitch = self._create_coord_spinbox(-90.0, 90.0, self.target_pitch, "Pitch:")
-        self.spin_yaw = self._create_coord_spinbox(0.0, 180.0, self.target_yaw, "Yaw:")
+        self.spin_pitch = self._create_coord_spinbox(-270.0, 90.0, self.target_pitch, "Pitch:")
+        self.spin_yaw = self._create_coord_spinbox(0.0, 180.0, self.target_yaw, "Roll:")
 
         grid_coords.addWidget(QLabel("X (mm):"), 0, 0); grid_coords.addWidget(self.spin_x, 0, 1)
         grid_coords.addWidget(QLabel("Y (mm):"), 0, 2); grid_coords.addWidget(self.spin_y, 0, 3)
         grid_coords.addWidget(QLabel("Z (mm):"), 1, 0); grid_coords.addWidget(self.spin_z, 1, 1)
         grid_coords.addWidget(QLabel("Pitch (°):"), 1, 2); grid_coords.addWidget(self.spin_pitch, 1, 3)
-        grid_coords.addWidget(QLabel("Yaw (°):"), 2, 0); grid_coords.addWidget(self.spin_yaw, 2, 1)
+        grid_coords.addWidget(QLabel("Roll (°):"), 2, 0); grid_coords.addWidget(self.spin_yaw, 2, 1)
         l_ik.addLayout(grid_coords)
 
         # Botones de acción agrupados horizontalmente
@@ -285,7 +295,7 @@ class IndustrialPendantWindow(QMainWindow):
 
         # Hero Metric Display de Pose Actual
         l_ik.addWidget(QLabel("POSE ACTUAL DEL EFECTOR FINAL:"))
-        self.lbl_math_ee = QLabel(f"X={self.target_x:.1f} | Y={self.target_y:.1f} | Z={self.target_z:.1f} mm\nPitch={self.target_pitch:.1f}° | Yaw={self.target_yaw:.1f}°")
+        self.lbl_math_ee = QLabel(f"X={self.target_x:.1f} | Y={self.target_y:.1f} | Z={self.target_z:.1f} mm\nPitch={self.target_pitch:.1f}° | Roll={self.target_yaw:.1f}°")
         self.lbl_math_ee.setObjectName("hero_metric")
         self.lbl_math_ee.setAlignment(Qt.AlignmentFlag.AlignCenter)
         l_ik.addWidget(self.lbl_math_ee)
@@ -359,9 +369,9 @@ class IndustrialPendantWindow(QMainWindow):
         h_presets = QHBoxLayout()
         h_presets.setSpacing(4)
         btn_pose_ext = QPushButton("📏 Recto Extendido")
-        btn_pose_ext.setToolTip("H:90°, C:90° (Recto), P:90° (Al frente)")
+        btn_pose_ext.setToolTip("H:90°, C:90°, P:0° (Garra alineada con el antebrazo)")
         btn_pose_ext.setStyleSheet("font-size: 10px; padding: 3px 6px;")
-        btn_pose_ext.clicked.connect(lambda: self.set_preset_pose(90, 90, 90))
+        btn_pose_ext.clicked.connect(lambda: self.set_preset_pose(90, 90, 0))
         h_presets.addWidget(btn_pose_ext)
 
         btn_pose_down = QPushButton("📐 Escuadra Abajo")
@@ -608,7 +618,7 @@ class IndustrialPendantWindow(QMainWindow):
         self.lbl_m1_auth.setStyleSheet("background-color: #1B1816; border: 1px solid #22C55E; padding: 5px; border-radius: 6px; color: #22C55E; font-weight: bold; font-size: 11px;")
         l_m1.addWidget(self.lbl_m1_auth)
 
-        self.lbl_m1_pick = QLabel("[ A ] Pick con Visión: En Espera")
+        self.lbl_m1_pick = QLabel("[ A ] Reservado para visión (sin acción manual)")
         self.lbl_m1_pick.setStyleSheet("color: #A49990; font-size: 11px;")
         l_m1.addWidget(self.lbl_m1_pick)
 
@@ -638,12 +648,12 @@ class IndustrialPendantWindow(QMainWindow):
         self.lbl_m2_sticks.setStyleSheet("font-family: monospace; font-size: 11px; color: #FF8438;")
         l_m2.addWidget(self.lbl_m2_sticks)
 
-        self.lbl_m2_dpad = QLabel("[ D-Pad ] Pitch: 0.0° | Yaw: 90.0°")
+        self.lbl_m2_dpad = QLabel("[ D-Pad ] Pitch: 0.0° | Roll: 90.0°")
         self.lbl_m2_dpad.setStyleSheet("color: #FFA940; font-weight: bold; font-size: 11px;")
         l_m2.addWidget(self.lbl_m2_dpad)
 
         h_m2_btns = QHBoxLayout()
-        self.lbl_m2_gripper = QLabel("[ A ] Garra: Abierta")
+        self.lbl_m2_gripper = QLabel("[ A ] Garra: Cerrada")
         self.lbl_m2_gripper.setStyleSheet("color: #22C55E; font-size: 11px;")
         h_m2_btns.addWidget(self.lbl_m2_gripper)
 
@@ -676,7 +686,7 @@ class IndustrialPendantWindow(QMainWindow):
         layout.setSpacing(10)
 
         # Hero Metric Banner de Pose Cartesiana
-        self.hero_math_banner = QLabel("POSE DEL EFECTOR FINAL: X=226.5 mm | Y=0.0 mm | Z=239.1 mm | Pitch=0.0° | Yaw=90.0°")
+        self.hero_math_banner = QLabel("POSE DEL EFECTOR FINAL: X=226.5 mm | Y=0.0 mm | Z=239.1 mm | Pitch=0.0° | Roll=90.0°")
         self.hero_math_banner.setObjectName("hero_metric")
         self.hero_math_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.hero_math_banner)
@@ -831,16 +841,47 @@ class IndustrialPendantWindow(QMainWindow):
     # =========================================================================
     # LÓGICA DE ACTUALIZACIÓN DEL ROBOT Y CINEMÁTICA
     # =========================================================================
+    def _cancel_trajectory(self):
+        self._trajectory_timer.stop()
+        self._trajectory_path = []
+
+    def _sync_cartesian_target(self):
+        angles = [self.servos[k] for k in ('B', 'H', 'C', 'P', 'Y')]
+        self.target_x, self.target_y, self.target_z, self.target_pitch = self.kin.get_ee_pose(*angles)
+        self.target_roll = self.target_yaw = float(self.servos['Y'])
+
+    def _apply_joint_values(self, values, cancel_trajectory=True):
+        """Valida el comando completo antes de actualizar estado, visor y hardware.
+
+        El modelo conserva decimales; solo los sliders y el protocolo físico
+        se cuantizan. Así los pequeños pasos del joystick sí se acumulan.
+        """
+        if self._emergency_stopped:
+            return False
+        if any(k not in JOINT_LIMITS or not math.isfinite(v) or
+               not JOINT_LIMITS[k]['min'] <= v <= JOINT_LIMITS[k]['max']
+               for k, v in values.items()):
+            return False
+        if cancel_trajectory:
+            self._cancel_trajectory()
+        self.servos.update({k: float(v) for k, v in values.items()})
+        for k, value in values.items():
+            slider = self.joint_sliders[k]
+            slider.blockSignals(True)
+            slider.setValue(int(round(value)))
+            slider.blockSignals(False)
+            self.joint_labels[k].setText(f"{value:.1f}°")
+            self.send_servo_command(k, value)
+        self._sync_cartesian_target()
+        self.update_robot_state()
+        return True
+
     def on_slider_changed(self, key, val, lbl_ref):
         """Actualiza el ángulo del servo y sincroniza el gemelo 3D."""
-        self.servos[key] = val
-        lbl_ref.setText(f"{val}°")
-        # Resincronizar coordenadas objetivo cartesiano con la nueva pose física
-        s1, s2, s3, s4, s5 = [self.servos[k] for k in ['B', 'H', 'C', 'P', 'Y']]
-        self.target_x, self.target_y, self.target_z, self.target_pitch = self.kin.get_ee_pose(s1, s2, s3, s4, s5)
-        self.target_yaw = float(s5)
-        self.update_robot_state()
-        self.send_servo_command(key, val)
+        if not self._apply_joint_values({key: val}):
+            self.joint_sliders[key].blockSignals(True)
+            self.joint_sliders[key].setValue(int(round(self.servos[key])))
+            self.joint_sliders[key].blockSignals(False)
 
     def update_robot_state(self):
         """Calcula cinemática directa y actualiza los viewports 3D."""
@@ -863,11 +904,11 @@ class IndustrialPendantWindow(QMainWindow):
         self.spin_pitch.blockSignals(True); self.spin_pitch.setValue(pitch); self.spin_pitch.blockSignals(False)
         self.spin_yaw.blockSignals(True); self.spin_yaw.setValue(s5); self.spin_yaw.blockSignals(False)
 
-        ee_text = f"X={x:.1f} | Y={y:.1f} | Z={z:.1f} mm\nPitch={pitch:.1f}° | Yaw={s5:.1f}°"
+        ee_text = f"X={x:.1f} | Y={y:.1f} | Z={z:.1f} mm\nPitch={pitch:.1f}° | Roll={s5:.1f}°"
         if hasattr(self, 'lbl_math_ee'):
             self.lbl_math_ee.setText(ee_text)
         if hasattr(self, 'hero_math_banner'):
-            self.hero_math_banner.setText(f"POSE DEL EFECTOR FINAL: X={x:.1f} mm | Y={y:.1f} mm | Z={z:.1f} mm | Pitch={pitch:.1f}° | Yaw={s5:.1f}°")
+            self.hero_math_banner.setText(f"POSE DEL EFECTOR FINAL: X={x:.1f} mm | Y={y:.1f} mm | Z={z:.1f} mm | Pitch={pitch:.1f}° | Roll={s5:.1f}°")
 
         # Evaluar riesgo postural
         self.evaluate_posture_risk(s1, s2, s3, s4, s5)
@@ -901,28 +942,24 @@ class IndustrialPendantWindow(QMainWindow):
 
     def execute_direct_ik(self):
         """Calcula cinemática inversa iterativa para la pose deseada."""
+        if self._emergency_stopped:
+            return
         tx, ty, tz = self.spin_x.value(), self.spin_y.value(), self.spin_z.value()
         tp = self.spin_pitch.value()
         s1, s2, s3, s4 = [self.servos[k] for k in ['B', 'H', 'C', 'P']]
 
         angles = self.kin.inverse_kinematics_iterative(tx, ty, tz, tp, s1, s2, s3, s4)
         if angles:
-            self.target_x, self.target_y, self.target_z = tx, ty, tz
-            self.target_pitch = tp
-            for k, ang in zip(['B', 'H', 'C', 'P'], angles):
-                self.servos[k] = ang
-                self.joint_sliders[k].blockSignals(True)
-                self.joint_sliders[k].setValue(ang)
-                self.joint_sliders[k].blockSignals(False)
-                if k in self.joint_labels:
-                    self.joint_labels[k].setText(f"{ang}°")
-                self.send_servo_command(k, ang)
-            self.update_robot_state()
+            values = dict(zip(('B', 'H', 'C', 'P'), angles))
+            values['Y'] = self.spin_yaw.value()
+            self._apply_joint_values(values)
         else:
-            QMessageBox.warning(self, "Inalcanzable", "La posición solicitada está fuera del espacio de trabajo.")
+            QMessageBox.warning(self, "Inalcanzable", "No se puede alcanzar la posición con la orientación y los límites solicitados.")
 
     def execute_rrt_plan(self):
         """Planea y ejecuta una trayectoria sin colisiones con RRT."""
+        if self._emergency_stopped:
+            return
         tx, ty, tz = self.spin_x.value(), self.spin_y.value(), self.spin_z.value()
         tp = self.spin_pitch.value()
         s1, s2, s3, s4 = [self.servos[k] for k in ['B', 'H', 'C', 'P']]
@@ -936,59 +973,55 @@ class IndustrialPendantWindow(QMainWindow):
         goal_conf = tuple(angles)
         path = self.rrt.plan(start_conf, goal_conf)
         if path:
-            self.animate_trajectory(path)
+            self.animate_trajectory(path, roll=self.spin_yaw.value())
         else:
             QMessageBox.warning(self, "RRT Bloqueado", "No se encontró ruta libre de colisión.")
 
-    def animate_trajectory(self, path):
+    def animate_trajectory(self, path, roll=None):
         """Reproduce suavemente la trayectoria planificada."""
-        for step, conf in enumerate(path):
-            QTimer.singleShot(step * 40, lambda c=conf: self._apply_conf(c))
+        self._cancel_trajectory()
+        if self._emergency_stopped:
+            return
+        if not path:
+            return
+        start_roll = self.servos['Y']
+        goal_roll = start_roll if roll is None else roll
+        if len(path) == 1:
+            path = [path[0], path[0]]
+        full_path = [(*conf, start_roll + (goal_roll - start_roll) * i / (len(path)-1))
+                     for i, conf in enumerate(path)]
+        self._trajectory_path = self.rrt.interpolate_path(full_path, joint_keys=('B', 'H', 'C', 'P', 'Y'))
+        if self._trajectory_path:
+            self._trajectory_timer.start()
+
+    def _advance_trajectory(self):
+        if self._emergency_stopped or not self._trajectory_path:
+            self._cancel_trajectory()
+            return
+        conf = self._trajectory_path.pop(0)
+        values = dict(zip(('B', 'H', 'C', 'P', 'Y'), conf))
+        if not self._apply_joint_values(values, cancel_trajectory=False):
+            self._cancel_trajectory()
+        elif not self._trajectory_path:
+            self._cancel_trajectory()
 
     def _apply_conf(self, conf):
-        for k, ang in zip(['B', 'H', 'C', 'P'], conf):
-            self.servos[k] = ang
-            self.joint_sliders[k].blockSignals(True)
-            self.joint_sliders[k].setValue(ang)
-            self.joint_sliders[k].blockSignals(False)
-            if k in self.joint_labels:
-                self.joint_labels[k].setText(f"{ang}°")
-            self.send_servo_command(k, ang)
-        s1, s2, s3, s4, s5 = [self.servos[k] for k in ['B', 'H', 'C', 'P', 'Y']]
-        self.target_x, self.target_y, self.target_z, self.target_pitch = self.kin.get_ee_pose(s1, s2, s3, s4, s5)
-        self.target_yaw = float(s5)
-        self.update_robot_state()
+        return self._apply_joint_values(dict(zip(('B', 'H', 'C', 'P'), conf)), cancel_trajectory=False)
 
     def go_home(self):
         """Regresa el brazo a la postura de inicio segura."""
-        home_angles = {'B': 0, 'H': 90, 'C': 0, 'P': 90, 'Y': 90, 'G': 35}
-        for k, v in home_angles.items():
-            self.servos[k] = v
-            self.joint_sliders[k].blockSignals(True)
-            self.joint_sliders[k].setValue(v)
-            self.joint_sliders[k].blockSignals(False)
-            if k in self.joint_labels:
-                self.joint_labels[k].setText(f"{v}°")
-            self.send_servo_command(k, v)
-        s1, s2, s3, s4, s5 = [home_angles[k] for k in ['B', 'H', 'C', 'P', 'Y']]
-        self.target_x, self.target_y, self.target_z, self.target_pitch = self.kin.get_ee_pose(s1, s2, s3, s4, s5)
-        self.target_roll = float(s5)
-        self.target_yaw = self.target_roll
-        self.update_robot_state()
+        self._apply_joint_values({k: limit['init'] for k, limit in JOINT_LIMITS.items()})
 
     def toggle_gripper(self):
         """Abre o cierra la garra según los límites calibrados (35° cerrado, 120° abierto)."""
         curr = self.servos['G']
-        new_val = 120 if curr < 75 else 35
-        self.servos['G'] = new_val
-        self.joint_sliders['G'].blockSignals(True)
-        self.joint_sliders['G'].setValue(new_val)
-        self.joint_sliders['G'].blockSignals(False)
-        if 'G' in self.joint_labels:
-            self.joint_labels['G'].setText(f"{new_val}°")
-        self.send_servo_command('G', new_val)
+        limits = JOINT_LIMITS['G']
+        midpoint = (limits['min'] + limits['max']) / 2
+        new_val = limits['max'] if curr < midpoint else limits['min']
+        if not self._apply_joint_values({'G': new_val}, cancel_trajectory=False):
+            return
         if hasattr(self, 'lbl_m2_gripper'):
-            estado = "Abierta" if new_val > 75 else "Cerrada"
+            estado = "Abierta" if new_val > midpoint else "Cerrada"
             col = "#22C55E" if estado == "Abierta" else "#FF4D4F"
             self.lbl_m2_gripper.setText(f"[ A ] Garra: {estado} ({new_val}°)")
             self.lbl_m2_gripper.setStyleSheet(f"color: {col}; font-weight: bold;")
@@ -1044,81 +1077,44 @@ class IndustrialPendantWindow(QMainWindow):
     @pyqtSlot(float, float, float, float, float)
     def on_agv_drive_cmd(self, v, w, rt, lt, steer):
         """Mueve el chasis móvil AGV según los comandos del Mando 1."""
-        if abs(v) > 2.0 or abs(w) > 0.05:
-            self.drive_agv(v, w)
+        if self.gamepad_worker._needs_neutral or not self.gamepad_worker.inputs_enabled:
+            v, w = 0.0, 0.0
+        self.drive_agv(v, w)
+
+    def _arm_gamepad_ready(self):
+        return (self.arm_authorized and not self._emergency_stopped and
+                self.gamepad_worker.inputs_enabled and not self.gamepad_worker._needs_neutral)
+
+    @pyqtSlot()
+    def on_arm_gripper_cmd(self):
+        if self._arm_gamepad_ready():
+            self.toggle_gripper()
+
+    @pyqtSlot()
+    def on_arm_home_cmd(self):
+        if self._arm_gamepad_ready():
+            self.go_home()
 
     @pyqtSlot(float, float, float)
     def on_arm_cartesian_cmd(self, dx, dy, dz):
         """Desplaza el efector final en espacio cartesiano desde el Mando 2."""
-        if not self.arm_authorized:
+        if not self._arm_gamepad_ready():
             return
-
-        s1, s2, s3, s4 = [self.servos[k] for k in ['B', 'H', 'C', 'P']]
-        curr_x, curr_y, curr_z, curr_pitch = self.kin.get_ee_pose(s1, s2, s3, s4, 90)
-
-        # Ancla de seguridad: si el target se alejó más de 15 mm de la pose real del brazo
-        # (por ejemplo, al topar con los límites físicos), resincronizamos el target para evitar que se desboque.
-        dist = math.sqrt((self.target_x - curr_x)**2 + (self.target_y - curr_y)**2 + (self.target_z - curr_z)**2)
-        if dist > 15.0:
-            self.target_x = curr_x
-            self.target_y = curr_y
-            self.target_z = curr_z
-            self.target_pitch = curr_pitch
-
-        nx = max(10.0, self.target_x + dx)
-        ny = self.target_y + dy
-        nz = max(-30.0, self.target_z + dz)
-
-        angles = self.kin.inverse_kinematics_iterative(nx, ny, nz, self.target_pitch, s1, s2, s3, s4)
+        self._cancel_trajectory()
+        current = tuple(self.servos[k] for k in ('B', 'H', 'C', 'P'))
+        angles = self.kin.inverse_kinematics_jog(current, dx, dy, dz)
         if angles:
-            self.target_x, self.target_y, self.target_z = nx, ny, nz
-            for k, ang in zip(['B', 'H', 'C', 'P'], angles):
-                self.servos[k] = ang
-                self.joint_sliders[k].blockSignals(True)
-                self.joint_sliders[k].setValue(ang)
-                self.joint_sliders[k].blockSignals(False)
-                if k in self.joint_labels:
-                    self.joint_labels[k].setText(f"{ang}°")
-                self.send_servo_command(k, ang)
-            self.update_robot_state()
+            self._apply_joint_values(dict(zip(('B', 'H', 'C', 'P'), angles)))
 
     @pyqtSlot(int, int)
     def on_arm_wrist_cmd(self, d_pitch, d_yaw):
-        """Ajusta pitch y yaw de muñeca con el D-Pad del Mando 2 en espacio articular directo."""
-        if not self.arm_authorized:
+        """D-Pad: servo P relativo al antebrazo y Roll Y, sin resolver otra IK."""
+        if not self._arm_gamepad_ready():
             return
-
-        # D-Pad Arriba / Abajo: Modifica el servo de Pitch (P) directamente
-        if d_pitch != 0:
-            p_val = max(0, min(180, self.servos['P'] + d_pitch))
-            if p_val != self.servos['P']:
-                self.servos['P'] = p_val
-                self.joint_sliders['P'].blockSignals(True)
-                self.joint_sliders['P'].setValue(p_val)
-                self.joint_sliders['P'].blockSignals(False)
-                if 'P' in self.joint_labels:
-                    self.joint_labels['P'].setText(f"{p_val}°")
-                self.send_servo_command('P', p_val)
-
-                # Re-sincronizar target cartesiano para que la IK no pelee contra este movimiento manual
-                s1, s2, s3 = self.servos['B'], self.servos['H'], self.servos['C']
-                curr_x, curr_y, curr_z, curr_pitch = self.kin.get_ee_pose(s1, s2, s3, p_val, 90)
-                self.target_x, self.target_y, self.target_z = curr_x, curr_y, curr_z
-                self.target_pitch = curr_pitch
-                self.update_robot_state()
-
-        # D-Pad Izquierda / Derecha: Modifica el servo de Yaw / Roll (Y) directamente
-        if d_yaw != 0:
-            y_val = max(0, min(180, self.servos['Y'] + d_yaw))
-            if y_val != self.servos['Y']:
-                self.servos['Y'] = y_val
-                self.joint_sliders['Y'].blockSignals(True)
-                self.joint_sliders['Y'].setValue(y_val)
-                self.joint_sliders['Y'].blockSignals(False)
-                if 'Y' in self.joint_labels:
-                    self.joint_labels['Y'].setText(f"{y_val}°")
-                self.send_servo_command('Y', y_val)
-                self.update_robot_state()
+        values = {k: max(JOINT_LIMITS[k]['min'], min(JOINT_LIMITS[k]['max'], self.servos[k] + delta))
+                  for k, delta in (('P', d_pitch), ('Y', d_yaw)) if delta}
+        if values:
+            self._apply_joint_values(values)
 
         self.lbl_m2_dpad.setText(f"[ D-Pad ] Pitch: {self.target_pitch:.1f}° | Roll: {self.servos['Y']}° (Izq 0° / Der 180°)")
 
@@ -1126,6 +1122,8 @@ class IndustrialPendantWindow(QMainWindow):
     def on_arm_auth_changed(self, authorized):
         """Actualiza indicadores de autorización maestra."""
         self.arm_authorized = authorized
+        if not authorized:
+            self._cancel_trajectory()
         if authorized:
             self.lbl_m1_auth.setText("[ X ] PERMISO BRAZO: HABILITADO")
             self.lbl_m1_auth.setStyleSheet("background-color: #221E1C; border: 1px solid #22C55E; padding: 6px; border-radius: 6px; color: #22C55E; font-weight: bold;")
@@ -1142,7 +1140,7 @@ class IndustrialPendantWindow(QMainWindow):
         """Ruta disparada por botón A de Mando 1."""
         self.lbl_m1_pick.setText("[ A ] Pick con Visión: ¡EJECUTANDO!")
         self.lbl_m1_pick.setStyleSheet("color: #FFA940; font-weight: bold;")
-        QTimer.singleShot(1500, lambda: self.lbl_m1_pick.setText("[ A ] Pick con Visión: En Espera"))
+        QTimer.singleShot(1500, lambda: self.lbl_m1_pick.setText("[ A ] Reservado para visión (sin acción manual)"))
         self.execute_autonomous_pick()
 
     # =========================================================================
@@ -1150,6 +1148,8 @@ class IndustrialPendantWindow(QMainWindow):
     # =========================================================================
     def drive_agv(self, v, w, dt=0.033):
         """Calcula cinemática inversa y actualiza la odometría del chasis."""
+        if self._emergency_stopped and (v != 0 or w != 0):
+            return
         phi_l, phi_r = self.rover.inverse_kinematics(v, w)
         pose = self.rover.update_odometry(phi_l, phi_r, dt=dt)
 
@@ -1236,16 +1236,7 @@ class IndustrialPendantWindow(QMainWindow):
 
     def set_preset_pose(self, h, c, p, y=90):
         """Mueve de forma coordinada Hombro, Codo, Pitch y Roll a una postura clave de calibración (Roll centrado en 90°)."""
-        targets = {'H': h, 'C': c, 'P': p, 'Y': y}
-        for k, v in targets.items():
-            self.servos[k] = v
-            self.joint_sliders[k].blockSignals(True)
-            self.joint_sliders[k].setValue(v)
-            self.joint_sliders[k].blockSignals(False)
-            if k in self.joint_labels:
-                self.joint_labels[k].setText(f"{v}°")
-            self.send_servo_command(k, v)
-        self.update_robot_state()
+        self._apply_joint_values({'H': h, 'C': c, 'P': p, 'Y': y})
 
     def angle_to_hardware_pwm(self, motor_id, angle):
         """
@@ -1262,12 +1253,18 @@ class IndustrialPendantWindow(QMainWindow):
 
     def send_servo_command(self, motor_id, angle):
         """Envía el comando por el puerto serie si está conectado con mapeo de calibración."""
+        if self._emergency_stopped or motor_id not in JOINT_LIMITS or not math.isfinite(angle):
+            return False
+        if not JOINT_LIMITS[motor_id]['min'] <= angle <= JOINT_LIMITS[motor_id]['max']:
+            return False
         hw_val = self.angle_to_hardware_pwm(motor_id, angle)
         if self.is_hardware_connected and self.serial_manager:
             self.serial_manager.send_command(motor_id, hw_val)
 
     def toggle_steppers_power(self):
         """Alterna la energización de los motores a pasos para mover el brazo con la mano."""
+        if self._emergency_stopped:
+            return
         self.steppers_energized = not self.steppers_energized
         if self.is_hardware_connected and self.serial_manager:
             cmd = "STEP_EN:1\n" if self.steppers_energized else "STEP_EN:0\n"
@@ -1282,18 +1279,13 @@ class IndustrialPendantWindow(QMainWindow):
     def jog_hombro_deg(self, delta):
         """Ajuste de precisión en grados para el Hombro."""
         new_val = max(0, min(180, self.servos['H'] + int(delta)))
-        self.servos['H'] = new_val
-        self.joint_sliders['H'].blockSignals(True)
-        self.joint_sliders['H'].setValue(new_val)
-        self.joint_sliders['H'].blockSignals(False)
-        if 'H' in self.joint_labels:
-            self.joint_labels['H'].setText(f"{new_val}°")
-        if self.is_hardware_connected and self.serial_manager:
-            self.serial_manager.send_raw(f"JOG_DEG:H:{delta:.1f}\n")
-        self.update_robot_state()
+        self._apply_joint_values({'H': new_val})
 
     def set_current_as_home(self):
         """Fija la postura física actual del AS5600 como 90.0° y la guarda permanentemente en la flash del ESP32."""
+        if self._emergency_stopped:
+            return
+        self._cancel_trajectory()
         if self.is_hardware_connected and self.serial_manager:
             self.serial_manager.send_raw("SET_HOME\n")
             # Asegurar que los steppers queden energizados para retener firmemente el nuevo Home
@@ -1308,6 +1300,7 @@ class IndustrialPendantWindow(QMainWindow):
         self.joint_sliders['H'].blockSignals(False)
         if 'H' in self.joint_labels:
             self.joint_labels['H'].setText("90°")
+        self._sync_cartesian_target()
         self.update_robot_state()
         QMessageBox.information(self, "Home Guardado", "¡La posición física actual del hombro ha sido fijada como 90° Home y guardada permanentemente en la memoria flash (NVS) del ESP32!")
 
@@ -1398,20 +1391,12 @@ class IndustrialPendantWindow(QMainWindow):
         QTimer.singleShot(5000, self.go_home)
 
     def _move_cartesian(self, x, y, z):
-        s1, s2, s3, s4 = [self.servos[k] for k in ['B', 'H', 'C', 'P']]
-        angles = self.kin.inverse_kinematics_iterative(x, y, z, 0.0, s1, s2, s3, s4)
-        if angles:
-            self.target_x, self.target_y, self.target_z = x, y, z
-            self.target_pitch = 0.0
-            for k, ang in zip(['B', 'H', 'C', 'P'], angles):
-                self.servos[k] = ang
-                self.joint_sliders[k].blockSignals(True)
-                self.joint_sliders[k].setValue(ang)
-                self.joint_sliders[k].blockSignals(False)
-                if k in self.joint_labels:
-                    self.joint_labels[k].setText(f"{ang}°")
-                self.send_servo_command(k, ang)
-            self.update_robot_state()
+        if self._emergency_stopped:
+            return
+        seed = tuple(self.servos[k] for k in ('B', 'H', 'C', 'P'))
+        angles = self.kin.inverse_kinematics_iterative(x, y, z, 0.0, *seed)
+        if angles is not None:
+            self._apply_joint_values(dict(zip(('B', 'H', 'C', 'P'), angles)))
 
     def show_controller_diagnostics(self):
         """Muestra el estado detallado de Windows y los mandos XInput."""
@@ -1452,15 +1437,29 @@ class IndustrialPendantWindow(QMainWindow):
             QMessageBox.warning(self, "Diagnóstico de Mandos", msg)
 
     def emergency_stop(self):
-        """Paro total inmediato de motores y actuadores."""
+        """Bloquea el control manual, cancela la ruta y envía STOP al firmware."""
+        self._emergency_stopped = True
+        self.gamepad_worker.set_inputs_enabled(False)
+        self._cancel_trajectory()
         self.drive_agv(0.0, 0.0)
         if self.is_hardware_connected and self.serial_manager:
-            for k in ['B', 'H', 'C', 'P', 'Y', 'G']:
-                self.send_servo_command(k, self.servos[k])
-        QMessageBox.critical(self, "E-STOP ACTIVADO", "Paro de emergencia activado. Comandos de tracción detenidos.")
+            self.serial_manager.send_raw("STOP\n")
+        self.steppers_energized = False
+        self.btn_stepper_power.setText("⚡ Energizar Motores (Fijar)")
+        self.btn_resume_control.setEnabled(True)
+        self.statusBar().showMessage("E-STOP: movimientos bloqueados y trayectoria cancelada.")
+
+    def resume_manual_control(self):
+        """Rearma las entradas sin repetir trayectorias ni energizar los motores."""
+        self._emergency_stopped = False
+        self._sync_cartesian_target()
+        self.gamepad_worker.set_inputs_enabled(True)
+        self.btn_resume_control.setEnabled(False)
+        self.statusBar().showMessage("Control rearmado. Suelta los botones y centra los sticks; energiza los motores cuando corresponda.")
 
     def closeEvent(self, event):
         """Cierre ordenado y seguro de hilos y conexiones."""
+        self._cancel_trajectory()
         if self.gamepad_worker:
             self.gamepad_worker.stop()
         if self.camera:

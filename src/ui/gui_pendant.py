@@ -33,7 +33,8 @@ from src.rover.differential_drive import DifferentialDriveBase
 from config import (
     SERIAL_PORT, BAUD_RATE, JOINT_LIMITS, VISION_OFFSET_X, VISION_OFFSET_Y,
     ARENA_SIZE_X, ARENA_SIZE_Y, AGV_CHASSIS_LENGTH, AGV_CHASSIS_WIDTH, AGV_CHASSIS_HEIGHT,
-    ROVER_WHEEL_RADIUS, ROVER_MAX_LINEAR_SPEED, ROVER_MAX_ANGULAR_SPEED, DUAL_OPERATOR_CONFIG
+    ROVER_WHEEL_RADIUS, ROVER_MAX_LINEAR_SPEED, ROVER_MAX_ANGULAR_SPEED, DUAL_OPERATOR_CONFIG,
+    SERVO_CALIBRATION
 )
 
 # Configuración global de CustomTkinter
@@ -85,16 +86,14 @@ class RobotPendantApp(ctk.CTk):
         self._risk_alert_active = False
         self._home_sequence_job = None
         self._closing = False
+        self._motion_job = None
+        self.single_slot_role = 'agv'
+        self._pad_binding = None
+        self._pad_needs_neutral = True
 
 
-        self.servos = {
-            'B': tk.IntVar(value=90),
-            'H': tk.IntVar(value=90),
-            'C': tk.IntVar(value=0),
-            'P': tk.IntVar(value=90),
-            'Y': tk.IntVar(value=90),
-            'G': tk.IntVar(value=0)
-        }
+        self.servos = {key: tk.DoubleVar(value=limit['init']) for key, limit in JOINT_LIMITS.items()}
+        self._sync_manual_target()
 
         # --- VISION ---
         self.camera = Camera(camera_index=1) # 1 usually for external USB webcam
@@ -175,7 +174,7 @@ class RobotPendantApp(ctk.CTk):
         grid_frame = ctk.CTkFrame(ik_frame, fg_color="transparent")
         grid_frame.pack(pady=5)
         for i, key in enumerate(['X', 'Y', 'Z', 'Pitch', 'Yaw']):
-            ctk.CTkLabel(grid_frame, text=f"{key}:", font=font_main, text_color=TEXT_SECONDARY).grid(row=i//2, column=(i%2)*2, padx=5, pady=5, sticky="e")
+            ctk.CTkLabel(grid_frame, text=("Roll:" if key == "Yaw" else f"{key}:"), font=font_main, text_color=TEXT_SECONDARY).grid(row=i//2, column=(i%2)*2, padx=5, pady=5, sticky="e")
             entry = ctk.CTkEntry(grid_frame, textvariable=self.coords[key], width=70, font=font_main,
                                  fg_color=SURFACE_LIGHT, border_color=BORDER_COLOR, text_color=TEXT_PRIMARY)
             entry.grid(row=i//2, column=(i%2)*2 + 1, padx=5, pady=5, sticky="w")
@@ -206,7 +205,7 @@ class RobotPendantApp(ctk.CTk):
             row.pack(fill="x", pady=5)
             ctk.CTkLabel(row, text=name, width=90, anchor="w", font=font_main, text_color=TEXT_SECONDARY).pack(side="left")
             
-            slider = ctk.CTkSlider(row, from_=0, to=180, variable=self.servos[key], 
+            slider = ctk.CTkSlider(row, from_=JOINT_LIMITS[key]['min'], to=JOINT_LIMITS[key]['max'], variable=self.servos[key],
                                    button_color=BLUE, button_hover_color=PURPLE, progress_color=PURPLE, bg_color="transparent",
                                    command=lambda val, k=key: self.on_slider_change(k, val))
             slider.pack(side="left", fill="x", expand=True, padx=5)
@@ -216,9 +215,8 @@ class RobotPendantApp(ctk.CTk):
             self.slider_labels[key] = lbl_val
 
         # Toggle de Garra (Booleano)
-        self.garra_state = tk.BooleanVar(value=True) # True = Abierta, False = Cerrada
-        self.servos['G'].set(0) # Inicia abierta
-        self.btn_garra = ctk.CTkSwitch(fk_frame, text="Garra (Abierta)", font=font_bold, text_color=TEXT_PRIMARY,
+        self.garra_state = tk.BooleanVar(value=False) # True = Abierta, False = Cerrada
+        self.btn_garra = ctk.CTkSwitch(fk_frame, text="Garra (Cerrada)", font=font_bold, text_color=TEXT_PRIMARY,
                                        variable=self.garra_state, command=self.toggle_gripper,
                                        progress_color=GREEN, button_color=TEXT_PRIMARY, button_hover_color=TEXT_SECONDARY)
         self.btn_garra.pack(pady=15)
@@ -376,7 +374,7 @@ La cinemática usa Ángulos Matemáticos (q).
         self.lbl_m1_steer = ctk.CTkLabel(card_m1, text="Giro (Stick Izq X): 0.00", font=font_small, text_color=CYAN)
         self.lbl_m1_steer.pack(anchor="w", padx=12, pady=2)
         
-        self.lbl_m1_btn_a = ctk.CTkLabel(card_m1, text="[ A ] Pick con Visión: En Espera", font=font_small, text_color=TEXT_SECONDARY)
+        self.lbl_m1_btn_a = ctk.CTkLabel(card_m1, text="[ A ] Reservado para visión (sin acción manual)", font=font_small, text_color=TEXT_SECONDARY)
         self.lbl_m1_btn_a.pack(anchor="w", padx=12, pady=2)
         
         # Permiso Maestro de Brazo
@@ -430,7 +428,7 @@ La cinemática usa Ángulos Matemáticos (q).
         self.lbl_stick_l.pack(pady=1)
         self.lbl_stick_r = ctk.CTkLabel(card_m2, text="Stick Der (Z): 0.00", font=font_small, text_color=TEXT_SECONDARY)
         self.lbl_stick_r.pack(pady=1)
-        self.lbl_dpad = ctk.CTkLabel(card_m2, text="[ D-Pad ] Pitch: 0.00 | Yaw: 90", font=font_bold, text_color=ORANGE)
+        self.lbl_dpad = ctk.CTkLabel(card_m2, text="[ D-Pad ] Pitch: 0.00 | Roll: 90", font=font_bold, text_color=ORANGE)
         self.lbl_dpad.pack(pady=2)
         self.lbl_btn_a = ctk.CTkLabel(card_m2, text="[ A ] Garra: Abierta", font=font_small, text_color=GREEN)
         self.lbl_btn_a.pack(pady=1)
@@ -454,7 +452,14 @@ La cinemática usa Ángulos Matemáticos (q).
 
     def swap_controller_roles(self):
         """Intercambia los slots asignados a Mando 1 (AGV) y Mando 2 (Brazo)."""
+        active = [i for i, value in enumerate(XInput.get_connected() if XInput else ()) if value]
+        if len(active) <= 1:
+            self.single_slot_role = 'arm' if self.single_slot_role == 'agv' else 'agv'
         self.agv_controller_slot, self.arm_controller_slot = self.arm_controller_slot, self.agv_controller_slot
+        self._cancel_manual_motion()
+        self._pad_needs_neutral = True
+        self.m1_x_was_pressed = self.m1_a_was_pressed = True
+        self.m2_x_was_pressed = self.m2_a_was_pressed = True
         if hasattr(self, 'lbl_m1_status'):
             self.lbl_m1_status.configure(text=f"Slot {self.agv_controller_slot}: Actualizado")
         if hasattr(self, 'lbl_m2_status'):
@@ -515,7 +520,7 @@ La cinemática usa Ángulos Matemáticos (q).
             return
         try:
             connected = XInput.get_connected()
-            if slot < len(connected) and connected[slot]:
+            if 0 <= slot < len(connected) and connected[slot]:
                 XInput.set_vibration(slot, 0.85, 0.85)
                 self.after(500, lambda s=slot: self._stop_vibration(s))
         except Exception as e:
@@ -534,7 +539,7 @@ La cinemática usa Ángulos Matemáticos (q).
         print("[MANDO 1] Disparando rutina de agarre con visión...")
         if hasattr(self, 'lbl_m1_btn_a'):
             self.lbl_m1_btn_a.configure(text="[ A ] Pick con Visión: ¡EJECUTANDO!", text_color=GREEN)
-            self.after(1500, lambda: self.lbl_m1_btn_a.configure(text="[ A ] Pick con Visión: En Espera", text_color=TEXT_SECONDARY))
+            self.after(1500, lambda: self.lbl_m1_btn_a.configure(text="[ A ] Reservado para visión (sin acción manual)", text_color=TEXT_SECONDARY))
         self.simulate_and_pick()
 
     def update_arm_auth_ui(self):
@@ -560,29 +565,62 @@ La cinemática usa Ángulos Matemáticos (q).
                 self.switch_arm_auth.configure(text="Autorización Maestra: Brazo Bloqueado", progress_color=RED)
 
     def xbox_loop(self):
+        try:
+            self._poll_xbox_once()
+        except Exception:
+            self._cancel_manual_motion()
+            self._pad_needs_neutral = True
+            self.drive_agv(0.0, 0.0)
+        finally:
+            if not self._closing:
+                self.after(33, self.xbox_loop)
+
+    def _poll_xbox_once(self):
         if not XInput:
             return
             
         current_tab = self.tabview.get()
         if "Control por Mando" not in current_tab and "AGV" not in current_tab and "Gemelo Digital" not in current_tab:
-            self.after(33, self.xbox_loop)
             return
 
         connected = XInput.get_connected()
         active_slots = [i for i, c in enumerate(connected) if c]
-        if active_slots:
+        if len(active_slots) == 1:
+            self.agv_controller_slot = active_slots[0] if self.single_slot_role == 'agv' else -1
+            self.arm_controller_slot = active_slots[0] if self.single_slot_role == 'arm' else -1
+            if not self.arm_authorized:
+                self.arm_authorized = True
+                self.update_arm_auth_ui()
+        elif len(active_slots) >= 2:
             if self.agv_controller_slot not in active_slots:
                 self.agv_controller_slot = active_slots[0]
-            if len(active_slots) >= 2 and self.arm_controller_slot not in active_slots:
+            if self.arm_controller_slot not in active_slots or self.arm_controller_slot == self.agv_controller_slot:
                 rem = [s for s in active_slots if s != self.agv_controller_slot]
                 if rem:
                     self.arm_controller_slot = rem[0]
+        else:
+            self.agv_controller_slot = self.arm_controller_slot = -1
 
         slot_agv = self.agv_controller_slot
         slot_arm = self.arm_controller_slot
         
-        m1_conn = slot_agv < len(connected) and connected[slot_agv]
-        m2_conn = slot_arm < len(connected) and connected[slot_arm]
+        m1_conn = 0 <= slot_agv < len(connected) and connected[slot_agv]
+        m2_conn = 0 <= slot_arm < len(connected) and connected[slot_arm]
+        binding = (slot_agv, slot_arm)
+        if binding != self._pad_binding:
+            self._pad_binding = binding
+            self._pad_needs_neutral = True
+        if self._pad_needs_neutral:
+            for slot in active_slots:
+                state = XInput.get_state(slot)
+                triggers = XInput.get_trigger_values(state)
+                thumbs = XInput.get_thumb_values(state)
+                buttons = XInput.get_button_values(state)
+                if (any(value > 0.08 for value in triggers) or
+                        any(abs(value) > 0.18 for pair in thumbs for value in pair) or any(buttons.values())):
+                    self.drive_agv(0.0, 0.0)
+                    return
+            self._pad_needs_neutral = False
 
         # ==============================================================
         # PROCESAMIENTO MANDO 1: CHASIS AGV (OPERADOR 1 / MAESTRO)
@@ -611,26 +649,26 @@ La cinemática usa Ángulos Matemáticos (q).
             # Movimiento del AGV
             v_cmd = (rt_val - lt_val) * 260.0 # mm/s
             w_cmd = -steer_val * 2.2         # rad/s
-            if abs(v_cmd) > 2.0 or abs(w_cmd) > 0.05:
-                self.drive_agv(v_cmd, w_cmd)
+            self.drive_agv(v_cmd, w_cmd)
                 
             # Botón X de Mando 1: Toggle de Permiso Maestro de Brazo
             x_m1 = btns_m1.get('X', False)
-            if x_m1 and not self.m1_x_was_pressed:
+            if len(active_slots) >= 2 and x_m1 and not self.m1_x_was_pressed:
                 self.arm_authorized = not self.arm_authorized
+                if not self.arm_authorized:
+                    self._cancel_manual_motion()
                 self.update_arm_auth_ui()
                 self.ping_controller(slot_arm) # Vibrar el mando del brazo para avisarle del cambio
             self.m1_x_was_pressed = x_m1
             
-            # Botón A de Mando 1: Disparador Pick con Visión
+            # A del AGV queda reservado; no iniciar visión desde control manual.
             a_m1 = btns_m1.get('A', False)
-            if a_m1 and not self.m1_a_was_pressed:
-                self.trigger_vision_pick()
             self.m1_a_was_pressed = a_m1
         else:
             self.lbl_m1_status.configure(text=f"Slot {slot_agv}: Desconectado", text_color=RED)
             self.bar_r2.set(0.0)
             self.bar_l2.set(0.0)
+            self.drive_agv(0.0, 0.0)
 
         # ==============================================================
         # PROCESAMIENTO MANDO 2: BRAZO ROBÓTICO (OPERADOR 2 / SUBORDINADO)
@@ -675,7 +713,8 @@ La cinemática usa Ángulos Matemáticos (q).
             # --- VERIFICACIÓN DE PERMISO MAESTRO ---
             if not self.arm_authorized:
                 self.lbl_arm_gate_status.configure(text="ESTADO: BLOQUEADO POR MANDO 1", text_color=RED)
-                self.after(33, self.xbox_loop)
+                self.m2_a_was_pressed = a_m2
+                self.m2_x_was_pressed = x_m2
                 return
             else:
                 self.lbl_arm_gate_status.configure(text="ESTADO: HABILITADO PARA OPERAR", text_color=GREEN)
@@ -704,6 +743,9 @@ La cinemática usa Ángulos Matemáticos (q).
             dpad_up = btns_m2.get('DPAD_UP', False)
             dpad_down = btns_m2.get('DPAD_DOWN', False)
             
+            if dpad_left or dpad_right or dpad_up or dpad_down:
+                self._cancel_manual_motion()
+
             if dpad_left or dpad_right:
                 y_val = self.servos['Y'].get()
                 step = 3
@@ -716,13 +758,13 @@ La cinemática usa Ángulos Matemáticos (q).
                         self.slider_labels['Y'].configure(text=f"{y_val}")
                     self.send_to_arduino('Y', y_val)
                     self.update_plot()
-                self.lbl_dpad.configure(text=f"[ D-Pad ] Pitch: {getattr(self, 'target_pitch', 0):.1f} | Yaw: {y_val}")
+                self.lbl_dpad.configure(text=f"[ D-Pad ] Pitch: {getattr(self, 'target_pitch', 0):.1f} | Roll: {y_val}")
                 
             if dpad_up or dpad_down:
                 p_val = self.servos['P'].get()
                 step = 2
-                if dpad_up: p_val = min(180, p_val + step)
-                if dpad_down: p_val = max(0, p_val - step)
+                if dpad_up: p_val = max(0, p_val - step)
+                if dpad_down: p_val = min(180, p_val + step)
                 if p_val != self.servos['P'].get():
                     self.servos['P'].set(p_val)
                     if 'P' in self.slider_labels:
@@ -734,7 +776,7 @@ La cinemática usa Ángulos Matemáticos (q).
                 curr_x, curr_y, curr_z, curr_pitch = self.kin.get_ee_pose(s1, s2, s3, p_val, 90)
                 self.target_x, self.target_y, self.target_z = curr_x, curr_y, curr_z
                 self.target_pitch = curr_pitch
-                self.lbl_dpad.configure(text=f"[ D-Pad ] Pitch: {self.target_pitch:.1f} | Yaw: {self.servos['Y'].get()}")
+                self.lbl_dpad.configure(text=f"[ D-Pad ] Pitch: {self.target_pitch:.1f} | Roll: {self.servos['Y'].get()}")
 
             # Sincronización de posición cartesiana
             s1, s2, s3, s4 = self.servos['B'].get(), self.servos['H'].get(), self.servos['C'].get(), self.servos['P'].get()
@@ -756,14 +798,10 @@ La cinemática usa Ángulos Matemáticos (q).
                 else:
                     lx_m2 = 0
                     
-                new_x = max(10.0, self.target_x + (ly_m2 * speed))
-                new_y = self.target_y + (-lx_m2 * speed)
-                new_z = self.target_z + (ry_m2 * speed)
-                
                 try:
-                    target_angles = self.kin.inverse_kinematics_iterative(new_x, new_y, new_z, self.target_pitch, s1, s2, s3, s4)
+                    self._cancel_manual_motion()
+                    target_angles = self.kin.inverse_kinematics_jog((s1, s2, s3, s4), ly_m2 * speed, -lx_m2 * speed, ry_m2 * speed)
                     if target_angles:
-                        self.target_x, self.target_y, self.target_z = new_x, new_y, new_z
                         self.servos['B'].set(target_angles[0])
                         self.servos['H'].set(target_angles[1])
                         self.servos['C'].set(target_angles[2])
@@ -772,13 +810,13 @@ La cinemática usa Ángulos Matemáticos (q).
                         for k in ['B','H','C','P']:
                             self.slider_labels[k].configure(text=f"{self.servos[k].get()}")
                             self.send_to_arduino(k, self.servos[k].get())
+                        self._sync_manual_target()
                         self.update_plot()
                 except Exception as e:
                     print(f"Error IK Mando 2: {e}")
         else:
             self.lbl_m2_status.configure(text=f"Slot {slot_arm}: Desconectado", text_color=RED)
 
-        self.after(33, self.xbox_loop)
     def setup_obs_tab(self, font_title, font_bold, font_main):
         self.tab_obs.grid_columnconfigure(0, weight=2)
         self.tab_obs.grid_columnconfigure(1, weight=1)
@@ -1038,6 +1076,8 @@ La cinemática usa Ángulos Matemáticos (q).
 
     def on_arm_auth_toggle(self):
         self.arm_authorized = bool(self.switch_arm_auth.get())
+        if not self.arm_authorized:
+            self._cancel_manual_motion()
         self.update_arm_auth_ui()
 
     def on_mission_phase_change(self, phase_name):
@@ -1066,45 +1106,17 @@ La cinemática usa Ángulos Matemáticos (q).
     def update_ik_math(self, x, y, z, pitch):
         if not hasattr(self, 'tabview') or "Motor Matemático" not in self.tabview.get():
             return
+        seed = tuple(self.servos[k].get() for k in ('B', 'H', 'C', 'P'))
+        solution = self.kin.inverse_kinematics(x, y, z, pitch, seed=seed)
+        text = (f"Objetivo: X={x:.2f}, Y={y:.2f}, Z={z:.2f} mm; Pitch={pitch:.2f}°\n"
+                "Base por atan2; muñeca descontada del TCP; hombro/codo por ley de cosenos.\n"
+                "Se consideran ambas ramas y se conserva la más cercana a la postura actual.\n")
+        if solution is None:
+            text += "Sin solución analítica dentro de los límites para esta posición y orientación."
+        else:
+            text += "\n".join(f"{key}: {angle:.3f}°" for key, angle in zip(('B','H','C','P'), solution))
         self.txt_ik.configure(state="normal")
         self.txt_ik.delete("0.0", "end")
-        
-        try:
-            q1 = math.atan2(y, x)
-            r = math.sqrt(x**2 + y**2)
-            pitch_rad = math.radians(pitch)
-            total_wrist = self.kin.L4 + self.kin.L5
-            r_wrist = r - total_wrist * math.cos(pitch_rad)
-            z_wrist = z - total_wrist * math.sin(pitch_rad)
-            
-            dz = z_wrist - self.kin.L1
-            D = math.sqrt(r_wrist**2 + dz**2)
-            
-            text = f"[1] Base Yaw (q1):\n    q1 = atan2({y}, {x}) = {math.degrees(q1):.2f}\n\n"
-            text += f"[2] Desacoplamiento de Muñeca (Radio Plano):\n    r_wrist = {r:.2f} - (L4+L5)*cos({pitch}) = {r_wrist:.2f} mm\n"
-            text += f"    z_wrist = {z:.2f} - (L4+L5)*sin({pitch}) = {z_wrist:.2f} mm\n\n"
-            text += f"[3] Distancia a Muñeca Pitch (D):\n    D = sqrt(r_wrist² + dz²) = {D:.2f} mm\n"
-            
-            max_reach = self.kin.L2 + self.kin.L3
-            if D > max_reach:
-                if D - max_reach < 1.0:
-                    D = max_reach
-                else:
-                    text += "\n[!] ERROR: D > L2 + L3. El punto es inalcanzable (singularidad).\n"
-            
-            if D <= max_reach:
-                cos_q3 = (D**2 - self.kin.L2**2 - self.kin.L3**2) / (2 * self.kin.L2 * self.kin.L3)
-                cos_q3 = max(-1.0, min(1.0, cos_q3))
-                q3 = -math.acos(cos_q3)
-                q2 = math.atan2(dz, r_wrist) - math.atan2(self.kin.L3 * math.sin(q3), self.kin.L2 + self.kin.L3 * math.cos(q3))
-                q4 = pitch_rad - q2 - q3
-                
-                text += f"\n[4] Ley de Cosenos (Codo q3):\n    cos(q3) = {cos_q3:.4f}  ->  q3 = {math.degrees(q3):.2f}\n"
-                text += f"\n[5] Cinemática Inversa Completada:\n    Hombro (q2) = {math.degrees(q2):.2f}\n    Muñeca Pitch (q4) = {math.degrees(q4):.2f}"
-                
-        except Exception as e:
-            text = f"Error calculando IK: {str(e)}"
-            
         self.txt_ik.insert("0.0", text)
         self.txt_ik.configure(state="disabled")
 
@@ -1117,19 +1129,44 @@ La cinemática usa Ángulos Matemáticos (q).
         elif risk > 0.4: self.risk_bar.configure(progress_color=YELLOW)
         else: self.risk_bar.configure(progress_color=GREEN)
 
+    def _sync_manual_target(self):
+        angles = [self.servos[k].get() for k in ('B', 'H', 'C', 'P', 'Y')]
+        self.target_x, self.target_y, self.target_z, self.target_pitch = self.kin.get_ee_pose(*angles)
+
+    def _cancel_manual_motion(self):
+        self.is_moving = False
+        self.on_complete = None
+        job = getattr(self, '_motion_job', None)
+        if job is not None:
+            self.after_cancel(job)
+            self._motion_job = None
+
+    def _read_manual_pose(self):
+        try:
+            values = tuple(float(self.coords[k].get()) for k in ('X', 'Y', 'Z', 'Pitch', 'Yaw'))
+            if not all(math.isfinite(v) for v in values) or not JOINT_LIMITS['Y']['min'] <= values[4] <= JOINT_LIMITS['Y']['max']:
+                raise ValueError
+            return values
+        except ValueError:
+            messagebox.showerror("Coordenadas inválidas", "Ingresa valores finitos y un Roll entre 0° y 180°.")
+            return None
+
     def on_slider_change(self, key, val):
-        v = int(float(val))
-        self.slider_labels[key].configure(text=f"{v}")
+        self._cancel_manual_motion()
+        v = max(JOINT_LIMITS[key]['min'], min(JOINT_LIMITS[key]['max'], float(val)))
+        self.servos[key].set(v)
+        self.slider_labels[key].configure(text=f"{v:.1f}")
+        self._sync_manual_target()
         self.update_plot()
         self.send_to_arduino(key, v)
 
     def toggle_gripper(self):
         if self.garra_state.get():
             self.btn_garra.configure(text="Garra (Abierta)", progress_color=GREEN)
-            val = 0
+            val = JOINT_LIMITS['G']['max']
         else:
             self.btn_garra.configure(text="Garra (Cerrada)", progress_color=RED)
-            val = 180
+            val = JOINT_LIMITS['G']['min']
             
         self.servos['G'].set(val)
         self.update_plot()
@@ -1148,75 +1185,34 @@ La cinemática usa Ángulos Matemáticos (q).
         return 3.0
 
     def solve_rrt(self):
-        try:
-            x = float(self.coords['X'].get())
-            y = float(self.coords['Y'].get())
-            z = float(self.coords['Z'].get())
-            pitch = float(self.coords['Pitch'].get())
-            yaw = float(self.coords['Yaw'].get())
-        except ValueError:
-            messagebox.showerror("Error", "Ingresa números válidos en X, Y, Z, Pitch, Yaw.")
+        request = self._read_manual_pose()
+        if request is None:
             return
-
-        self.update_ik_math(x, y, z, pitch)
-
-        target_angles = self.kin.inverse_kinematics(x, y, z, pitch)
-        if not target_angles:
-            messagebox.showwarning("Inalcanzable", "Singularidad: El punto es inalcanzable.")
+        x, y, z, pitch, roll = request
+        current = tuple(self.servos[k].get() for k in ('B', 'H', 'C', 'P', 'Y'))
+        angles = self.kin.inverse_kinematics_iterative(x, y, z, pitch, *current[:4])
+        if angles is None:
+            messagebox.showwarning("Inalcanzable", "La posición y orientación solicitadas no son alcanzables.")
             return
-            
-        current_q = (self.servos['B'].get(), self.servos['H'].get(), self.servos['C'].get(), self.servos['P'].get())
-        
-        path = self.planner.plan(current_q, target_angles)
-        
+        path = self.planner.plan(current[:4], angles)
         if path:
-            self.animate_path_simulation(path)
-            
-            confirm = messagebox.askyesno("Ruta Encontrada", "¿La simulación es correcta?\nSi presionas 'Sí', se enviará con Control PID al brazo físico.")
-            
-            # Reset UI
-            self.servos['B'].set(int(current_q[0]))
-            self.servos['H'].set(int(current_q[1]))
-            self.servos['C'].set(int(current_q[2]))
-            self.servos['P'].set(int(current_q[3]))
-            self.servos['Y'].set(int(yaw))
-            for k, val in zip(['B','H','C','P'], current_q):
-                self.slider_labels[k].configure(text=f"{int(val)}")
-            self.slider_labels['Y'].configure(text=f"{int(yaw)}")
-            self.update_plot()
-            self.update()
-            
-            if confirm:
-                self.send_to_arduino('Y', int(yaw))
-                self.start_path_execution(path)
-            else:
-                messagebox.showinfo("Cancelado", "Movimiento físico cancelado.")
+            full_path = [(*q, current[4] + (roll - current[4]) * i / max(1, len(path)-1))
+                         for i, q in enumerate(path)]
+            self.start_path_execution(full_path)
         else:
-            messagebox.showerror("Camino Bloqueado", "No se encontró ruta segura.")
+            messagebox.showerror("Camino bloqueado", "No se encontró una ruta libre de colisiones.")
 
     def solve_ik(self):
-        try:
-            x = float(self.coords['X'].get())
-            y = float(self.coords['Y'].get())
-            z = float(self.coords['Z'].get())
-            pitch = float(self.coords['Pitch'].get())
-            yaw = float(self.coords['Yaw'].get())
-        except ValueError:
+        request = self._read_manual_pose()
+        if request is None:
             return
-
-        self.update_ik_math(x, y, z, pitch)
-
-        angles = self.kin.inverse_kinematics(x, y, z, pitch)
-        if angles:
-            current_q = (self.servos['B'].get(), self.servos['H'].get(), self.servos['C'].get(), self.servos['P'].get())
-            
-            self.servos['Y'].set(int(yaw))
-            self.slider_labels['Y'].configure(text=f"{int(yaw)}")
-            self.send_to_arduino('Y', int(yaw))
-            
-            self.start_path_execution([current_q, angles])
-        else:
-            messagebox.showwarning("Inalcanzable", "Singularidad o fuera de rango.")
+        x, y, z, pitch, roll = request
+        current = tuple(self.servos[k].get() for k in ('B', 'H', 'C', 'P', 'Y'))
+        angles = self.kin.inverse_kinematics_iterative(x, y, z, pitch, *current[:4])
+        if angles is None:
+            messagebox.showwarning("Inalcanzable", "No se puede alcanzar la posición con la orientación y los límites solicitados.")
+            return
+        self.start_path_execution([current, (*angles, roll)])
 
     def animate_path_simulation(self, path):
         for q in path:
@@ -1233,6 +1229,7 @@ La cinemática usa Ángulos Matemáticos (q).
 
     def start_path_execution(self, path, send_to_hw=True, on_complete=None, keys=None):
         if not path: return
+        self._cancel_manual_motion()
         self.current_path = path
         self.current_waypoint_idx = 0
         self.is_moving = True
@@ -1244,10 +1241,15 @@ La cinemática usa Ángulos Matemáticos (q).
             self.path_keys = ['B', 'H', 'C', 'P', 'Y'][:num_joints]
         else:
             self.path_keys = keys
+        if any(len(q) != len(self.path_keys) or any(not math.isfinite(v) or not JOINT_LIMITS[k]['min'] <= v <= JOINT_LIMITS[k]['max']
+                   for k, v in zip(self.path_keys, q)) for q in path):
+            self.is_moving = False
+            return
             
         self.move_step()
 
     def move_step(self):
+        self._motion_job = None
         if not hasattr(self, 'is_moving') or not self.is_moving or self.current_waypoint_idx >= len(self.current_path):
             self.is_moving = False
             if hasattr(self, 'on_complete') and self.on_complete:
@@ -1259,7 +1261,7 @@ La cinemática usa Ángulos Matemáticos (q).
         
         current_q = np.array([self.servos[k].get() for k in keys], dtype=float)
         
-        dist = np.linalg.norm(target_q[:4] - current_q[:4]) if len(target_q) >= 4 else np.linalg.norm(target_q - current_q)
+        dist = np.linalg.norm(target_q - current_q)
         step_size = self.get_step_size()
         
         if dist <= step_size:
@@ -1270,7 +1272,7 @@ La cinemática usa Ángulos Matemáticos (q).
             current_q += direction * step_size
             
         for idx, k in enumerate(keys):
-            val = int(round(current_q[idx]))
+            val = float(current_q[idx])
             if val != self.servos[k].get():
                 self.servos[k].set(val)
                 if k in self.slider_labels:
@@ -1278,17 +1280,18 @@ La cinemática usa Ángulos Matemáticos (q).
                 if self.send_to_hw:
                     self.send_to_arduino(k, val)
                 if k == 'G':
-                    if val == 90:
+                    if val > (JOINT_LIMITS['G']['min'] + JOINT_LIMITS['G']['max']) / 2:
                         self.garra_state.set(True)
                         self.btn_garra.configure(text="Garra (Abierta)", progress_color=GREEN)
                     else:
                         self.garra_state.set(False)
                         self.btn_garra.configure(text="Garra (Cerrada)", progress_color=RED)
                 
+        self._sync_manual_target()
         self.update_plot()
         
         if self.is_moving:
-            self.after(40, self.move_step)
+            self._motion_job = self.after(40, self.move_step)
 
     def go_home(self):
         self.start_home_sequence()
@@ -1324,7 +1327,8 @@ La cinemática usa Ángulos Matemáticos (q).
         self.plot_3d_prism(ax, p0, p1, R=R, sides=8, color=color)
 
     def draw_gripper(self, ax, p, T_matrix, gripper_angle, rot_z=0.0):
-        aperture = 5 + (gripper_angle / 180.0) * 25.0
+        aperture = 5 + np.clip((gripper_angle - JOINT_LIMITS['G']['min']) /
+                             (JOINT_LIMITS['G']['max'] - JOINT_LIMITS['G']['min']), 0, 1) * 25.0
         
         x_ee = T_matrix[0:3, 0]
         y_ee = T_matrix[0:3, 1]
@@ -1603,10 +1607,17 @@ La cinemática usa Ángulos Matemáticos (q).
             self.btn_connect.configure(text="Conectar Brazo Físico", fg_color=GREEN, hover_color=GREEN_HOVER)
 
     def send_to_arduino(self, motor_id, angle):
-        if motor_id == 'C':
-            angle = 180 - angle
+        if motor_id not in JOINT_LIMITS or not math.isfinite(angle):
+            return False
+        if not JOINT_LIMITS[motor_id]['min'] <= angle <= JOINT_LIMITS[motor_id]['max']:
+            return False
+        if motor_id in SERVO_CALIBRATION:
+            calibration = SERVO_CALIBRATION[motor_id]
+            angle = np.interp(angle, [p[0] for p in calibration['points']], [p[1] for p in calibration['points']])
+            angle = max(calibration['min_pwm'], min(calibration['max_pwm'], angle))
+        angle = int(round(angle))
         if self.connected and self.serial:
-            self.serial.send_command(motor_id, angle)
+            return self.serial.send_command(motor_id, angle)
 
     def on_closing(self):
         if self.connected and self.serial:
@@ -1688,6 +1699,7 @@ La cinemática usa Ángulos Matemáticos (q).
         self._risk_alert_active = False
 
     def start_home_sequence(self, on_complete=None, fast=False):
+        self._cancel_manual_motion()
         if self._home_sequence_job is not None:
             self.after_cancel(self._home_sequence_job)
             self._home_sequence_job = None
@@ -1706,7 +1718,7 @@ La cinemática usa Ángulos Matemáticos (q).
         target_g = JOINT_LIMITS['G']['init']
         self.servos['G'].set(target_g)
         self.send_to_arduino('G', target_g)
-        if target_g == 0:
+        if target_g == JOINT_LIMITS['G']['max']:
             self.garra_state.set(True)
             self.btn_garra.configure(text="Garra (Abierta)", progress_color=GREEN)
         else:

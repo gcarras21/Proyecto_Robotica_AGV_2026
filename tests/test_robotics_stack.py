@@ -17,26 +17,27 @@ from src.controllers.arm_controller import ArmController
 from src.comms.serial_bridge import SerialBridge
 
 def test_kinematics_forward_and_inverse():
-    kin = Kinematics(l1=120.0, l2=100.0, l3=80.0)
+    kin = Kinematics()
     
     # Prueba FK
-    x, y, z = kin.forward_kinematics(0, 45, 45)
+    points = kin.forward_kinematics(0, 90, 0, 90)
+    assert len(points) == 6
+    x, y, z = points[-1]
     assert isinstance(x, float)
     assert isinstance(y, float)
     assert isinstance(z, float)
     assert z > 0
 
     # Prueba IK sobre un punto alcanzable
-    target_x, target_y, target_z = 80.0, 80.0, 150.0
-    angles = kin.inverse_kinematics(target_x, target_y, target_z)
+    target = kin.get_ee_pose(0, 45, 60, 60)
+    angles = kin.inverse_kinematics(*target)
     assert angles is not None
-    base, hombro, codo = angles
-    assert 0 <= base <= 180
+    assert kin.solution_within_tolerance(angles, target)
 
 def test_robot_state_limits_clamping():
     state = RobotState()
     # Intentar pasar límites absurdos (ej: -50 o 300)
-    b, h, c = state.validate_and_clamp_angles(-50, 200, 300)
+    b, h, c = state.validate_and_clamp_angles(-500, 200, 300)
     assert b == state.limits.base_min
     assert h == state.limits.hombro_max
     assert c == state.limits.codo_max
@@ -77,3 +78,16 @@ def test_arm_controller_sequences():
     
     controller.stop_sequence()
     assert controller.state.is_playing_sequence is False
+
+
+def test_modular_controller_uses_validated_ik_and_current_seed():
+    controller = ArmController(serial_bridge=SerialBridge(simulation_mode=True))
+    controller.set_joint_angles(-30, 45, 60, 60, 123)
+    target = controller.kinematics.get_ee_pose(-30, 45, 60, 60)
+    assert controller.move_to_cartesian(*target)
+    assert controller.state.joint_angles == pytest.approx([-30,45,60])
+    assert controller.state.pitch_angle == pytest.approx(60)
+    assert controller.state.roll_angle == 123
+    before = controller.state.joint_angles.copy()
+    assert not controller.move_to_cartesian(150, 0, 50, 45)
+    assert controller.state.joint_angles == before

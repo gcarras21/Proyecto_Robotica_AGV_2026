@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Balterris | Corregir cinematica inversa y control manual por mando y coordenadas | `src/core/kinematics.py`, `src/core/path_planner.py`, `src/core/robot_state.py`, `src/controllers/arm_controller.py`, `src/controllers/dual_operator_controller.py`, `src/ui/qt/main_window.py`, `src/ui/qt/workers/gamepad_worker.py`, `src/ui/gui_pendant.py`, `tests/test_robotics_stack.py`, `tests/run_tests.py`, `tests/test_kinematics.py`, `tests/test_manual_control.py`, `CONTROL_MANUAL.md`, `pytest.ini` | 2026-11-28 |
 | Gabriel | Ajustar sentido de giro y centro inicial de Roll en 90 grados | `config.py`, `src/ui/qt/main_window.py`, `src/ui/qt/workers/gamepad_worker.py`, `src/ui/gui_pendant.py`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-28 |
 | Gabriel | Integrar calibracion 3 puntos de servos desde calibracion_brazo.json | `config.py`, `calibracion_brazo.json` | 2026-11-28 |
 | Gabriel | Calibracion Sim-to-Real codo y estabilizacion lazo cerrado hombro | `config.py`, `src/ui/qt/main_window.py`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-22 |

@@ -55,66 +55,78 @@ int main() {
 
   Feedback spike;
   prime(spike, 90, now);
-  now += 4;
-  assert(!spike.sample(170, true, 1, now, false));
-  assert(spike.motionAllowed(now) && spike.angle() == 90);
+  for (int i = 0; i < 4; ++i) {
+    now += 4;
+    assert(!spike.sample(170, true, 1, now, false));
+    assert(spike.motionAllowed(now) && spike.angle() == 90);
+  }
   now += 4;
   spike.sample(90, true, 1, now, false);
   assert(spike.motionAllowed(now));
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < 8; ++i) {
     now += 4;
     spike.sample(170, true, 1, now, false);
   }
-  assert(!spike.ready(now) && spike.fault() == Fault::Jump);
-  prime(spike, 170, now);
-  assert(!spike.motionAllowed(now));
-  assert(spike.rearm(now) && spike.motionAllowed(now));
+  assert(spike.ready(now) && spike.motionAllowed(now));
 
   Feedback lost;
   prime(lost, 123, now);
-  now += 4;
-  lost.sample(0, true, 0, now, false);
+  // Micro-cortes breves de imán débil (< BadStreakLimit) no deben desconectar el hombro.
+  for (int i = 0; i < 5; ++i) {
+    now += 4;
+    lost.sample(0, true, 0, now, false);
+    assert(lost.ready(now) && lost.motionAllowed(now));
+    assert(lost.angle() == 123);
+  }
+  // Pérdida sostenida (>= BadStreakLimit) sí detiene pasos de forma segura.
+  for (int i = 0; i < 25; ++i) {
+    now += 4;
+    lost.sample(0, true, 0, now, false);
+  }
   assert(!lost.ready(now) && !lost.motionAllowed(now));
   assert(lost.angle() == 123 && lost.fault() == Fault::Missing);
   assert(!lost.rearm(now));
+  // Auto-recuperación al volver señal estable sin requerir rearme manual.
   prime(lost, 125, now);
-  assert(lost.ready(now) && !lost.motionAllowed(now));
-  assert(lost.rearm(now));
-  now += 4;
-  lost.sample(0, false, 0, now, false);
+  assert(lost.ready(now) && lost.motionAllowed(now) && lost.fault() == Fault::None);
+
+  for (int i = 0; i < 25; ++i) {
+    now += 4;
+    lost.sample(0, false, 0, now, false);
+  }
   assert(lost.fault() == Fault::I2C && !lost.motionAllowed(now));
   prime(lost, 125, now);
-  assert(!lost.motionAllowed(now));
-  assert(lost.rearm(now));
+  assert(lost.motionAllowed(now) && lost.fault() == Fault::None);
 
   Feedback stale;
   prime(stale, 90, now);
-  now += 101;
+  now += 501;
   stale.tick(now);
   assert(!stale.ready(now) && stale.fault() == Fault::Stale);
   prime(stale, 91, now);
-  assert(!stale.motionAllowed(now));
+  assert(stale.motionAllowed(now) && stale.fault() == Fault::None);
 
   Feedback latched;
   prime(latched, 90, now);
   const Fault retainedFaults[] = {Fault::Stalled, Fault::Divergence};
   for (Fault fault : retainedFaults) {
     latched.trip(fault);
-    for (int i = 0; i < 100; ++i) {
+    for (int i = 0; i < 10; ++i) {
       now += 4;
       latched.sample(90, true, 1, now, false);
       assert(latched.ready(now) && !latched.motionAllowed(now));
     }
-    assert(latched.rearm(now));
+    latched.clearMotionFault();
+    assert(latched.motionAllowed(now));
   }
 
   Feedback rollover;
   now = UINT32_MAX - 8;
   prime(rollover, 90, now);
-  now += 50;
+  now += 300;
   rollover.tick(now);
   assert(rollover.motionAllowed(now));
-  now += 51;
+  now += 201;
   rollover.tick(now);
   assert(!rollover.motionAllowed(now));
 

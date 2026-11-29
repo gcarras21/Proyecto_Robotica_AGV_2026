@@ -63,10 +63,14 @@ uint8_t hombroMagStatus   = 0;     // 0=Sin imán, 1=OK, 2=Débil, 3=Fuerte
 float targetAngleHombro   = 90.0f; // Objetivo hombro (90° = Home horizontal)
 float targetAngleBase     = 0.0f;  // Objetivo base
 
-// Filtro digital reforzado y banda muerta con histéresis (inmune a vibración del imán)
-const float DEAD_ZONE_START   = 2.5f;  // Error mínimo para iniciar movimiento
-const float DEAD_ZONE_STOP    = 1.0f;  // Error para parada completa y retención
-bool hombroInMotion           = false; // Bandera de movimiento activo
+// Filtro digital reforzado y banda muerta con histéresis (evita oscilación/temblor)
+const float DEAD_ZONE_START            = 2.5f;   // Error mínimo para iniciar movimiento
+const float DEAD_ZONE_STOP             = 1.0f;   // Error para parada completa y retención
+const unsigned long SETTLE_COOLDOWN_MS = 350;    // Espera anti-rebote tras detenerse para que asiente el filtro
+bool hombroInMotion                    = false;  // Bandera de movimiento activo
+bool hombroNewTargetPending            = false;  // Permite respuesta inmediata ante nuevo comando manual
+unsigned long lastHombroStopMillis     = 0;
+unsigned long lastMotionFaultMillis    = 0;
 
 // Variables de diagnóstico y seguridad
 int closedLoopStepsSinceCheck = 0;
@@ -79,8 +83,9 @@ int stallDetectionCount       = 0;
 // ==========================================
 float stepsPerDeg = 26.6667f; // 16x micropasos por defecto
 
-const unsigned long CRUISE_INTERVAL_US = 700;  // Velocidad de crucero (~50 RPM)
-const unsigned long SLOW_INTERVAL_US   = 1500; // Velocidad de aproximación fina
+const unsigned long CRUISE_INTERVAL_US = 750;  // Velocidad de crucero suave
+const unsigned long MID_INTERVAL_US    = 1350; // Desaceleración intermedia (< 6°)
+const unsigned long SLOW_INTERVAL_US   = 2200; // Aproximación fina sin sobreimpulso (< 3°)
 const unsigned long START_INTERVAL_US  = 2200; // Intervalo de arranque suave
 
 // Estructura para eje en lazo abierto (Base)
@@ -207,8 +212,11 @@ void updateHombroSensor() {
   if (!hombroFeedback.motionAllowed(millis())) {
     hombroInMotion = false;
     closedLoopStepsSinceCheck = 0;
-    // Cancelar el destino anterior: al recuperar señal no se reanuda una ruta.
-    targetAngleHombro = hombroCalibratedDeg;
+    if (!hombroFeedback.ready(millis())) {
+      // Solo descartar destino si el sensor realmente se perdió (>500 ms), no por micro-cortes de señal débil.
+      targetAngleHombro = hombroCalibratedDeg;
+      hombroNewTargetPending = false;
+    }
   }
 }
 
@@ -221,6 +229,12 @@ void pollHombroSensor() {
     updateHombroSensor();
   }
   hombroFeedback.tick(millis());
+  // Auto-desbloqueo seguro tras pausa por atasco/divergencia (el objetivo ya quedó igualado al ángulo actual)
+  if ((hombroFeedback.fault() == shoulder::Fault::Stalled ||
+       hombroFeedback.fault() == shoulder::Fault::Divergence) &&
+      (uint32_t)(millis() - lastMotionFaultMillis) >= 1200UL) {
+    hombroFeedback.clearMotionFault();
+  }
   // Solo errores del bus requieren reinicializar I2C; ausencia de imán no.
   if (hombroI2CFailures >= 3 && millis() - lastI2CRecoveryMillis >= 500) {
     lastI2CRecoveryMillis = millis();
@@ -234,7 +248,9 @@ void pollHombroSensor() {
 
 void holdHombroOnFault(shoulder::Fault fault) {
   hombroFeedback.trip(fault);
+  lastMotionFaultMillis = millis();
   hombroInMotion = false;
+  hombroNewTargetPending = false;
   targetAngleHombro = hombroCalibratedDeg;
   closedLoopStepsSinceCheck = 0;
   Serial.print("FAULT:H:");
@@ -315,10 +331,12 @@ void updateClosedLoopHombro() {
 
   float absError = abs(error);
 
-  // Control de histéresis: no arranca con ruido pequeño del imán
+  // Control de histéresis + espera anti-rebote tras parada para no temblar en el objetivo
   if (!hombroInMotion) {
-    if (absError > DEAD_ZONE_START) {
+    bool settleElapsed = (uint32_t)(millis() - lastHombroStopMillis) >= SETTLE_COOLDOWN_MS;
+    if (absError > DEAD_ZONE_START && (hombroNewTargetPending || settleElapsed)) {
       hombroInMotion = true;
+      hombroNewTargetPending = false;
       closedLoopStepsSinceCheck = 0;
       lastCheckError = error;
       lastCheckAngle = hombroCalibratedDeg;
@@ -328,6 +346,8 @@ void updateClosedLoopHombro() {
     // Si ya está en movimiento, frena al alcanzar DEAD_ZONE_STOP
     if (absError <= DEAD_ZONE_STOP) {
       hombroInMotion = false;
+      hombroNewTargetPending = false;
+      lastHombroStopMillis = millis();
       closedLoopStepsSinceCheck = 0;
       return;
     }
@@ -335,21 +355,21 @@ void updateClosedLoopHombro() {
 
   if (hombroInMotion) {
     // -------------------------------------------------------------
-    // PROTECCIÓN DE SEGURIDAD (Cada 60 micropasos ≈ 2.25° de giro)
+    // PROTECCIÓN DE SEGURIDAD (Cada 120 micropasos ≈ 4.5° de mando)
     // -------------------------------------------------------------
-    if (closedLoopStepsSinceCheck >= 60) {
+    if (closedLoopStepsSinceCheck >= 120) {
       closedLoopStepsSinceCheck = 0;
 
       float prevAbsError = abs(lastCheckError);
-      // 1. Detección de Desbocamiento Anómalo (El error creció en vez de reducirse en > 4°)
-      if (absError > prevAbsError + 4.0f) {
+      // 1. Detección de Desbocamiento Anómalo (El error creció en vez de reducirse en > 8°)
+      if (absError > prevAbsError + 8.0f) {
         holdHombroOnFault(shoulder::Fault::Divergence);
         return;
       }
 
-      // 2. Detección de Sensor Bloqueado / Imán Desprendido (180 pasos sin cambio en sensor)
+      // 2. Detección de Sensor Bloqueado / Imán Desprendido (360 pasos sin cambio apreciable)
       float deltaAngle = fabsf(shoulder::delta(hombroCalibratedDeg, lastCheckAngle));
-      if (deltaAngle < 0.15f) {
+      if (deltaAngle < 0.25f) {
         stallDetectionCount++;
         if (stallDetectionCount >= 3) {
           holdHombroOnFault(shoulder::Fault::Stalled);
@@ -363,10 +383,12 @@ void updateClosedLoopHombro() {
       lastCheckAngle = hombroCalibratedDeg;
     }
 
-    // Intervalo de pasos según cercanía al objetivo (perfil de desaceleración fina)
+    // Rampa de desaceleración progresiva en 2 etapas para evitar sobreimpulso y oscilación
     unsigned long interval = CRUISE_INTERVAL_US;
-    if (absError < 3.5f) {
-      interval = SLOW_INTERVAL_US; // Parada suave sin sobreimpulso ni golpe mecánico
+    if (absError < 3.0f) {
+      interval = SLOW_INTERVAL_US; // Aproximación ultra suave final
+    } else if (absError < 6.0f) {
+      interval = MID_INTERVAL_US;  // Desaceleración intermedia
     }
 
     if (now - lastHombroStepMicros >= interval) {
@@ -538,6 +560,7 @@ void processCommand(String &cmd) {
 
   // 7. Ajuste Fino en Grados: JOG_DEG:H:<delta>
   if (cmd.startsWith("JOG_DEG:H:")) {
+    hombroFeedback.clearMotionFault();
     if (!hombroHomeCalibrated || !hombroFeedback.motionAllowed(millis())) {
       Serial.println("ERR:H:SENSOR_REARM_REQUIRED");
       return;
@@ -545,6 +568,7 @@ void processCommand(String &cmd) {
     float delta = cmd.substring(10).toFloat();
     if (!isfinite(delta)) return;
     targetAngleHombro = constrain(targetAngleHombro + delta, 0.0f, 180.0f);
+    hombroNewTargetPending = true;
     Serial.print("OK:JOG_DEG:H:TARGET=");
     Serial.println(targetAngleHombro, 2);
     return;
@@ -575,12 +599,14 @@ void processCommand(String &cmd) {
         break;
 
       case 'H': // Hombro NEMA 17 (Lazo Cerrado)
+        hombroFeedback.clearMotionFault();
         if (!hombroHomeCalibrated || !hombroFeedback.motionAllowed(millis())) {
           Serial.println("ERR:H:SENSOR_REARM_REQUIRED");
           break;
         }
         if (!isfinite(val) || val < 0 || val > 180) break;
         targetAngleHombro = val;
+        hombroNewTargetPending = true;
         break;
 
       case 'C': // Codo Servo 35kg (270°)

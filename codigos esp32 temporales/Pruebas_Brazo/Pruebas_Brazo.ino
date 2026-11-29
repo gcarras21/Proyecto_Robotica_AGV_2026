@@ -17,19 +17,19 @@
 // ==========================================
 
 // --- SENSOR MAGNÉTICO AS5600 (HOMBRO) ---
-#define PIN_SDA_HOMBRO    19
-#define PIN_SCL_HOMBRO    23
+#define PIN_SDA_HOMBRO    25
+#define PIN_SCL_HOMBRO    26
 
 // --- NEMA 17: BASE ---
-#define PIN_STEP_BASE     26
-#define PIN_DIR_BASE      27
+#define PIN_STEP_BASE     19
+#define PIN_DIR_BASE      21
 
 // --- NEMA 17: HOMBRO ---
-#define PIN_STEP_HOMBRO   25
+#define PIN_STEP_HOMBRO   32
 #define PIN_DIR_HOMBRO    33
 
 // --- HABILITADOR DE STEPPERS (LOW = Activo/Torque, HIGH = Libre) ---
-#define PIN_EN_STEPPERS   14
+#define PIN_EN_STEPPERS   23
 
 // --- SENTIDO DE GIRO ---
 #define DIR_INVERT_BASE    false
@@ -38,10 +38,10 @@ bool dirInvertHombro          = false;
 bool invertSensorHombro       = false; 
 
 // --- SERVOMOTORES ---
-#define PIN_SERVO_CODO    18  // Servo 35 kg (270°)
+#define PIN_SERVO_CODO    13  // Servo 35 kg (270°)
 #define PIN_SERVO_PITCH    5  // Servo muñeca pitch (180°)
 #define PIN_SERVO_ROLL     4  // Servo muñeca roll (180°)
-#define PIN_SERVO_GRIPPER 13  // Servo pinza (180°)
+#define PIN_SERVO_GRIPPER 18  // Servo pinza (180°)
 
 // ==========================================
 // MEMORIA FLASH NO VOLÁTIL (NVS PREFERENCES)
@@ -69,6 +69,7 @@ const float DEAD_ZONE_STOP             = 1.0f;   // Error para parada completa y
 const unsigned long SETTLE_COOLDOWN_MS = 350;    // Espera anti-rebote tras detenerse para que asiente el filtro
 bool hombroInMotion                    = false;  // Bandera de movimiento activo
 bool hombroNewTargetPending            = false;  // Permite respuesta inmediata ante nuevo comando manual
+long hombroRunStepCount                = 0;      // Contador para rampa suave de aceleración en hombro
 unsigned long lastHombroStopMillis     = 0;
 unsigned long lastMotionFaultMillis    = 0;
 
@@ -81,12 +82,12 @@ int stallDetectionCount       = 0;
 // ==========================================
 // CONFIGURACIÓN DE PASOS Y VELOCIDADES
 // ==========================================
-float stepsPerDeg = 26.6667f; // 16x micropasos por defecto
+float stepsPerDeg = 13.3333f; // 1/8 micropasos por defecto (M2 desconectado / GND)
 
-const unsigned long CRUISE_INTERVAL_US = 750;  // Velocidad de crucero suave
-const unsigned long MID_INTERVAL_US    = 1350; // Desaceleración intermedia (< 6°)
-const unsigned long SLOW_INTERVAL_US   = 2200; // Aproximación fina sin sobreimpulso (< 3°)
-const unsigned long START_INTERVAL_US  = 2200; // Intervalo de arranque suave
+const unsigned long CRUISE_INTERVAL_US = 1600; // Velocidad de crucero suave en 1/8 paso
+const unsigned long MID_INTERVAL_US    = 2700; // Desaceleración intermedia (< 6°)
+const unsigned long SLOW_INTERVAL_US   = 4400; // Aproximación fina sin sobreimpulso (< 3°)
+const unsigned long START_INTERVAL_US  = 4400; // Intervalo de arranque suave (alto torque)
 
 // Estructura para eje en lazo abierto (Base)
 struct StepperAxis {
@@ -100,7 +101,7 @@ struct StepperAxis {
 };
 
 StepperAxis stepperBase   = {PIN_STEP_BASE,   PIN_DIR_BASE,   DIR_INVERT_BASE,   0, 0, 0, 0};
-StepperAxis stepperHombroOpenLoop = {PIN_STEP_HOMBRO, PIN_DIR_HOMBRO, false, 2400, 2400, 0, 0};
+StepperAxis stepperHombroOpenLoop = {PIN_STEP_HOMBRO, PIN_DIR_HOMBRO, false, 1200, 1200, 0, 0};
 
 unsigned long lastHombroStepMicros = 0;
 unsigned long lastSensorReadMicros = 0;
@@ -195,9 +196,9 @@ uint8_t readAS5600(TwoWire &wirePort, float &angleDeg, uint8_t &magStatus) {
   else if (mh)  magStatus = 3; // Fuerte
   else          magStatus = 1; // Óptimo (OK)
 
-  // 2. Leer Ángulo Bruto (Registros 0x0C y 0x0D - 12 bits)
+  // 2. Leer Ángulo Filtrado en Silicio (Registros 0x0E y 0x0F - Slow Filter 16x + Histéresis 3 LSB)
   wirePort.beginTransmission(0x36);
-  wirePort.write(0x0C);
+  wirePort.write(0x0E);
   if (wirePort.endTransmission() != 0) return 0;
 
   wirePort.requestFrom((uint8_t)0x36, (uint8_t)2);
@@ -245,6 +246,7 @@ void pollHombroSensor() {
 void holdHombroOnFault(shoulder::Fault fault) {
   hombroInMotion = false;
   hombroNewTargetPending = false;
+  hombroRunStepCount = 0;
   closedLoopStepsSinceCheck = 0;
   lastHombroStopMillis = millis();
   if (fault == shoulder::Fault::Divergence) {
@@ -263,6 +265,7 @@ void setSteppersEnabled(bool enable) {
   if (!enable) {
     hombroInMotion = false;
     hombroNewTargetPending = false;
+    hombroRunStepCount = 0;
   } else if (!wasEnabled) {
     targetAngleHombro = hombroCalibratedDeg;
     stepperHombroOpenLoop.currentStep = (long)round(hombroCalibratedDeg * stepsPerDeg);
@@ -279,7 +282,7 @@ inline void stepOneAxis(StepperAxis &st) {
 
   long absDiff = abs(diff);
   unsigned long currentInterval = CRUISE_INTERVAL_US;
-  long rampSteps = (stepsPerDeg > 5.0f) ? 120 : 15;
+  long rampSteps = max(15L, (long)round(stepsPerDeg * 4.5f));
 
   if (st.runStepCount < rampSteps) {
     float progress = (float)st.runStepCount / (float)rampSteps;
@@ -313,6 +316,7 @@ inline void stepOneAxis(StepperAxis &st) {
 void updateClosedLoopHombro() {
   if (!steppersEnabled) {
     hombroInMotion = false;
+    hombroRunStepCount = 0;
     return;
   }
 
@@ -320,12 +324,14 @@ void updateClosedLoopHombro() {
   // evitando bloqueos o desincronización de la cinemática.
   if (!hombroHomeCalibrated || !hombroFeedback.ready(millis())) {
     hombroInMotion = false;
+    hombroRunStepCount = 0;
     stepOneAxis(stepperHombroOpenLoop);
     return;
   }
 
   if (hombroFeedback.fault() != shoulder::Fault::None) {
     hombroInMotion = false;
+    hombroRunStepCount = 0;
     return;
   }
   unsigned long now = micros();
@@ -343,6 +349,7 @@ void updateClosedLoopHombro() {
     if (absError > DEAD_ZONE_START && (hombroNewTargetPending || settleElapsed)) {
       hombroInMotion = true;
       hombroNewTargetPending = false;
+      hombroRunStepCount = 0;
       closedLoopStepsSinceCheck = 0;
       lastCheckError = error;
       lastCheckAngle = hombroCalibratedDeg;
@@ -353,6 +360,7 @@ void updateClosedLoopHombro() {
     if (absError <= DEAD_ZONE_STOP) {
       hombroInMotion = false;
       hombroNewTargetPending = false;
+      hombroRunStepCount = 0;
       lastHombroStopMillis = millis();
       closedLoopStepsSinceCheck = 0;
       return;
@@ -361,9 +369,10 @@ void updateClosedLoopHombro() {
 
   if (hombroInMotion) {
     // -------------------------------------------------------------
-    // PROTECCIÓN DE SEGURIDAD (Cada 150 micropasos ≈ 5.6° de mando)
+    // PROTECCIÓN DE SEGURIDAD (Cada ~5.5° de mando)
     // -------------------------------------------------------------
-    if (closedLoopStepsSinceCheck >= 150) {
+    int checkSteps = max(20, (int)round(stepsPerDeg * 5.5f));
+    if (closedLoopStepsSinceCheck >= checkSteps) {
       closedLoopStepsSinceCheck = 0;
 
       float prevAbsError = abs(lastCheckError);
@@ -389,12 +398,22 @@ void updateClosedLoopHombro() {
       lastCheckAngle = hombroCalibratedDeg;
     }
 
-    // Rampa de desaceleración progresiva en 2 etapas para evitar sobreimpulso y oscilación
+    // Rampa de aceleración al arrancar + desaceleración progresiva en 2 etapas
     unsigned long interval = CRUISE_INTERVAL_US;
     if (absError < 3.0f) {
       interval = SLOW_INTERVAL_US; // Aproximación ultra suave final
     } else if (absError < 6.0f) {
       interval = MID_INTERVAL_US;  // Desaceleración intermedia
+    }
+
+    long rampSteps = max(15L, (long)round(stepsPerDeg * 4.5f));
+    if (hombroRunStepCount < rampSteps) {
+      float progress = (float)hombroRunStepCount / (float)rampSteps;
+      unsigned long rampInterval = START_INTERVAL_US -
+          (unsigned long)(progress * (START_INTERVAL_US - CRUISE_INTERVAL_US));
+      if (rampInterval > interval) {
+        interval = rampInterval;
+      }
     }
 
     if (now - lastHombroStepMicros >= interval) {
@@ -411,6 +430,7 @@ void updateClosedLoopHombro() {
       delayMicroseconds(5);
       digitalWrite(PIN_STEP_HOMBRO, LOW);
 
+      hombroRunStepCount++;
       closedLoopStepsSinceCheck++;
     }
   }
@@ -504,6 +524,7 @@ void processCommand(String &cmd) {
     stepperHombroOpenLoop.targetStep = stepperHombroOpenLoop.currentStep;
     hombroInMotion = false;
     hombroNewTargetPending = false;
+    hombroRunStepCount = 0;
     lastHombroStopMillis = millis();
     closedLoopStepsSinceCheck = stallDetectionCount = 0;
     hombroFeedback.rearm(millis());
@@ -514,6 +535,7 @@ void processCommand(String &cmd) {
   if (cmd == "REARM_H") {
     hombroFeedback.rearm(millis());
     hombroInMotion = false;
+    hombroRunStepCount = 0;
     closedLoopStepsSinceCheck = stallDetectionCount = 0;
     stepperHombroOpenLoop.targetStep = (long)round(targetAngleHombro * stepsPerDeg);
     Serial.println("OK:REARM_H");
@@ -553,6 +575,7 @@ void processCommand(String &cmd) {
     setSteppersEnabled(false);
     targetAngleHombro = hombroCalibratedDeg;
     hombroInMotion = false;
+    hombroRunStepCount = 0;
     Serial.println("OK:STOP");
     return;
   }
@@ -563,6 +586,7 @@ void processCommand(String &cmd) {
     setSteppersEnabled(val == 1);
     if (val == 0) {
       hombroInMotion = false;
+      hombroRunStepCount = 0;
     }
     Serial.println(String("OK:STEP_EN:") + val);
     return;
@@ -585,6 +609,11 @@ void processCommand(String &cmd) {
   if (cmd == "STEP_MODE:1X") {
     stepsPerDeg = 1.6667f;
     Serial.println("OK:STEP_MODE:1X");
+    return;
+  }
+  if (cmd == "STEP_MODE:8X") {
+    stepsPerDeg = 13.3333f;
+    Serial.println("OK:STEP_MODE:8X");
     return;
   }
   if (cmd == "STEP_MODE:16X") {
@@ -657,8 +686,8 @@ void setup() {
   digitalWrite(PIN_STEP_HOMBRO, LOW);
   setSteppersEnabled(false);
 
-  // 2. Inicializar bus I2C secundario (Wire1) a 400 kHz
-  I2C_Hombro.begin(PIN_SDA_HOMBRO, PIN_SCL_HOMBRO, 400000);
+  // 2. Inicializar bus I2C secundario (Wire1) a 200 kHz para mejor margen eléctrico
+  I2C_Hombro.begin(PIN_SDA_HOMBRO, PIN_SCL_HOMBRO, 200000);
   delay(50);
 
   // 3. Configurar filtro de silicio interno en el chip AS5600 (Slow Filter 16x + Histéresis 3 LSB)

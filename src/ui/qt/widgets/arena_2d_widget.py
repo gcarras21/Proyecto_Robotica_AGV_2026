@@ -30,7 +30,8 @@ class AGVArena2DWidget(QWidget):
         self.w_rl = 0.0 # Rear Left
         self.w_rr = 0.0 # Rear Right
 
-    def set_pose(self, x: float, y: float, theta_rad: float, w_l: float = 0.0, w_r: float = 0.0):
+    def set_pose(self, x: float, y: float, theta_rad: float, w_l: float = 0.0, w_r: float = 0.0,
+                 w_rl: float = None, w_rr: float = None):
         """Actualiza la posición y añade al rastro de trayectoria."""
         self.pose_x = x
         self.pose_y = y
@@ -38,9 +39,9 @@ class AGVArena2DWidget(QWidget):
         
         # Mapeo a las 4 ruedas omnidireccionales
         self.w_fl = w_l
-        self.w_rl = w_l
+        self.w_rl = w_l if w_rl is None else w_rl
         self.w_fr = w_r
-        self.w_rr = w_r
+        self.w_rr = w_r if w_rr is None else w_rr
         
         self.trail.append((x, y))
         if len(self.trail) > 250:
@@ -173,7 +174,7 @@ class AGVArena2DWidget(QWidget):
 
         painter.setFont(QFont("Segoe UI", 8))
         painter.setPen(QColor("#22C55E"))
-        painter.drawText(22, 90, f"TB6612FNG: ωL={self.w_fl:.1f} | ωR={self.w_fr:.1f} rad/s")
+        painter.drawText(22, 90, f"Mecanum: FL={self.w_fl:.1f} FR={self.w_fr:.1f} RL={self.w_rl:.1f} RR={self.w_rr:.1f}")
 
         painter.end()
 

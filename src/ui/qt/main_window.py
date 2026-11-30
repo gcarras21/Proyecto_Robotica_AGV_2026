@@ -85,6 +85,8 @@ class IndustrialPendantWindow(QMainWindow):
         self._shoulder_sensor_fault = False
         self._last_valid_shoulder_angle = None
         self._home_calibration_pending = False
+        self._last_agv_cmd = (0, 0, 0)
+        self._last_agv_send_ts = 0.0
         self._trajectory_path = []
         self._trajectory_timer = QTimer(self)
         self._trajectory_timer.setInterval(40)
@@ -100,7 +102,7 @@ class IndustrialPendantWindow(QMainWindow):
         # =====================================================================
         self.gamepad_worker = GamepadWorker(self)
         self.gamepad_worker.telemetry_updated.connect(self.on_gamepad_telemetry)
-        self.gamepad_worker.agv_drive_cmd.connect(self.on_agv_drive_cmd)
+        self.gamepad_worker.agv_omni_cmd.connect(self.on_agv_omni_cmd)
         self.gamepad_worker.arm_cartesian_cmd.connect(self.on_arm_cartesian_cmd)
         self.gamepad_worker.arm_jog_cmd.connect(self.on_arm_jog_cmd)
         self.gamepad_worker.arm_wrist_cmd.connect(self.on_arm_wrist_cmd)
@@ -624,6 +626,10 @@ class IndustrialPendantWindow(QMainWindow):
         self.lbl_steer.setStyleSheet("font-family: monospace; font-size: 11px; color: #FF8438;")
         l_m1.addWidget(self.lbl_steer)
 
+        self.lbl_m1_omni = QLabel("Omni 360° (Stick Der): vx=0.00 | lat=0.00")
+        self.lbl_m1_omni.setStyleSheet("font-family: monospace; font-size: 11px; color: #00E5FF;")
+        l_m1.addWidget(self.lbl_m1_omni)
+
         self.lbl_m1_auth = QLabel("[ X ] PERMISO BRAZO: HABILITADO")
         self.lbl_m1_auth.setStyleSheet("background-color: #1B1816; border: 1px solid #22C55E; padding: 5px; border-radius: 6px; color: #22C55E; font-weight: bold; font-size: 11px;")
         l_m1.addWidget(self.lbl_m1_auth)
@@ -811,9 +817,13 @@ class IndustrialPendantWindow(QMainWindow):
         self.lbl_agv_pos.setStyleSheet("font-size: 12px; font-weight: bold; color: #FF7A00; font-family: monospace;")
         l_odom.addWidget(self.lbl_agv_pos)
 
-        self.lbl_agv_vels = QLabel("Ruedas: ωL=0.0 rad/s | ωR=0.0 rad/s")
+        self.lbl_agv_vels = QLabel("Mecanum: FL=0.0 FR=0.0 RL=0.0 RR=0.0 rad/s")
         self.lbl_agv_vels.setStyleSheet("font-family: monospace; font-size: 11px; color: #FBF7F5;")
         l_odom.addWidget(self.lbl_agv_vels)
+
+        self.lbl_agv_hw_tel = QLabel("Hardware AGV: esperando telemetría...")
+        self.lbl_agv_hw_tel.setStyleSheet("font-family: monospace; font-size: 11px; color: #00E5FF;")
+        l_odom.addWidget(self.lbl_agv_hw_tel)
 
         btn_reset_odom = QPushButton("🔄 Resetear Odometría a Origen (0,0)")
         btn_reset_odom.clicked.connect(self.reset_agv_odometry)
@@ -821,22 +831,26 @@ class IndustrialPendantWindow(QMainWindow):
 
         p_layout.addWidget(grp_odom)
 
-        # Cruceta Industrial D-Pad (Grid 3x3 simétrico)
+        # Cruceta Industrial D-Pad (Grid 3x3 simétrico + lateral Mecanum)
         grp_drive = QGroupBox("CONTROL MANUAL DIRECCIONAL")
         grid = QGridLayout(grp_drive)
         grid.setSpacing(6)
 
+        btn_strafe_l = QPushButton("↖ LAT IZQ"); btn_strafe_l.clicked.connect(lambda: self.drive_agv(0.0, 0.0, vy=150.0))
         btn_fwd = QPushButton("▲ AVANZAR"); btn_fwd.clicked.connect(lambda: self.drive_agv(150.0, 0.0))
+        btn_strafe_r = QPushButton("LAT DER ↗"); btn_strafe_r.clicked.connect(lambda: self.drive_agv(0.0, 0.0, vy=-150.0))
         btn_bwd = QPushButton("▼ REVERSA"); btn_bwd.clicked.connect(lambda: self.drive_agv(-150.0, 0.0))
         btn_left = QPushButton("◄ GIRO IZQ"); btn_left.clicked.connect(lambda: self.drive_agv(0.0, 1.5))
         btn_right = QPushButton("GIRO DER ►"); btn_right.clicked.connect(lambda: self.drive_agv(0.0, -1.5))
         btn_stop = QPushButton("■ PARAR"); btn_stop.setObjectName("btn_danger"); btn_stop.clicked.connect(lambda: self.drive_agv(0.0, 0.0))
 
         # Altura consistente para la cruceta
-        for b in [btn_fwd, btn_bwd, btn_left, btn_right, btn_stop]:
+        for b in [btn_strafe_l, btn_fwd, btn_strafe_r, btn_bwd, btn_left, btn_right, btn_stop]:
             b.setMinimumHeight(32)
 
+        grid.addWidget(btn_strafe_l, 0, 0)
         grid.addWidget(btn_fwd, 0, 1)
+        grid.addWidget(btn_strafe_r, 0, 2)
         grid.addWidget(btn_left, 1, 0)
         grid.addWidget(btn_stop, 1, 1)
         grid.addWidget(btn_right, 1, 2)
@@ -1073,11 +1087,14 @@ class IndustrialPendantWindow(QMainWindow):
 
         # Actualizar barras Mando 1
         rt, lt, steer = t.get("rt", 0.0), t.get("lt", 0.0), t.get("steer", 0.0)
+        m1_rx, m1_ry = t.get("m1_rx", 0.0), t.get("m1_ry", 0.0)
         self.bar_r2.setValue(int(rt * 100))
         self.bar_l2.setValue(int(lt * 100))
         self.lbl_r2.setText(f"R2 (Avanzar): {int(rt * 100)}%")
         self.lbl_l2.setText(f"L2 (Reversa): {int(lt * 100)}%")
         self.lbl_steer.setText(f"Giro (Stick Izq X): {steer:.2f}")
+        if hasattr(self, 'lbl_m1_omni'):
+            self.lbl_m1_omni.setText(f"Omni 360° (Stick Der): vx={m1_ry:.2f} | lat={m1_rx:.2f}")
 
         # Sticks Mando 2
         lx, ly = t.get("m2_lx", 0.0), t.get("m2_ly", 0.0)
@@ -1086,10 +1103,17 @@ class IndustrialPendantWindow(QMainWindow):
 
     @pyqtSlot(float, float, float, float, float)
     def on_agv_drive_cmd(self, v, w, rt, lt, steer):
-        """Mueve el chasis móvil AGV según los comandos del Mando 1."""
+        """Mueve el chasis móvil AGV según los comandos clásicos del Mando 1."""
         if self.gamepad_worker._needs_neutral or not self.gamepad_worker.inputs_enabled:
             v, w = 0.0, 0.0
         self.drive_agv(v, w)
+
+    @pyqtSlot(float, float, float)
+    def on_agv_omni_cmd(self, vx, vy, w):
+        """Mueve el chasis Mecanum omnidireccional en 360° desde el Mando 1."""
+        if self.gamepad_worker._needs_neutral or not self.gamepad_worker.inputs_enabled:
+            vx, vy, w = 0.0, 0.0, 0.0
+        self.drive_agv(vx, w, vy=vy)
 
     def _arm_gamepad_ready(self):
         return (self.arm_authorized and not self._emergency_stopped and
@@ -1166,22 +1190,54 @@ class IndustrialPendantWindow(QMainWindow):
     # =========================================================================
     # NAVEGACIÓN Y ODOMETRÍA DEL AGV
     # =========================================================================
-    def drive_agv(self, v, w, dt=0.033):
-        """Calcula cinemática inversa y actualiza la odometría del chasis."""
-        if self._emergency_stopped and (v != 0 or w != 0):
+    def _send_agv_hardware(self, vx, vy, w):
+        """Envía comandos holonómicos AGV:D:<vx>,<vy>,<w> con throttle anti-saturación."""
+        if not self.is_hardware_connected or not self.serial_manager:
             return
-        phi_l, phi_r = self.rover.inverse_kinematics(v, w)
-        pose = self.rover.update_odometry(phi_l, phi_r, dt=dt)
+        vx_pct = int(round(max(-100.0, min(100.0, (vx / 260.0) * 100.0))))
+        vy_pct = int(round(max(-100.0, min(100.0, (vy / 260.0) * 100.0))))
+        w_pct = int(round(max(-100.0, min(100.0, (w / 2.2) * 100.0))))
+        cmd = (vx_pct, vy_pct, w_pct)
+        if self._emergency_stopped and cmd != (0, 0, 0):
+            return
+        now = time.monotonic()
+        if cmd == (0, 0, 0):
+            if self._last_agv_cmd == (0, 0, 0):
+                return
+        elif self._last_agv_cmd == cmd and (now - self._last_agv_send_ts) < 0.05:
+            return
+        elif self._last_agv_cmd != (0, 0, 0) and (now - self._last_agv_send_ts) < 0.05 and cmd != (0, 0, 0):
+            return
+        self._last_agv_cmd = cmd
+        self._last_agv_send_ts = now
+        self.serial_manager.send_raw(f"AGV:D:{vx_pct},{vy_pct},{w_pct}\n")
+
+    def drive_agv(self, v, w, dt=0.033, vy=0.0, send_hardware=True):
+        """Calcula cinemática inversa Mecanum y actualiza odometría, visores y ESP32."""
+        if self._emergency_stopped and (v != 0 or vy != 0 or w != 0):
+            return
+        wheels = self.rover.inverse_kinematics_holonomic(v, vy, w)
+        pose = self.rover.update_odometry_holonomic(
+            wheels['FL'], wheels['FR'], wheels['RL'], wheels['RR'], dt=dt
+        )
 
         # Enviar pose a los viewports 3D y mapa 2D
         self.viewport_main.set_agv_pose(pose.x, pose.y, pose.theta)
         self.viewport_dual.set_agv_pose(pose.x, pose.y, pose.theta)
         if hasattr(self, 'arena_2d'):
-            self.arena_2d.set_pose(pose.x, pose.y, pose.theta, phi_l, phi_r)
+            self.arena_2d.set_pose(
+                pose.x, pose.y, pose.theta,
+                wheels['FL'], wheels['FR'], wheels['RL'], wheels['RR']
+            )
 
         # Actualizar etiquetas
         self.lbl_agv_pos.setText(f"Posición: X={pose.x:.1f} mm | Y={pose.y:.1f} mm | θ={pose.theta_deg:.1f}°")
-        self.lbl_agv_vels.setText(f"Ruedas: ωL={phi_l:.2f} rad/s | ωR={phi_r:.2f} rad/s")
+        self.lbl_agv_vels.setText(
+            f"Mecanum: FL={wheels['FL']:.1f} FR={wheels['FR']:.1f} "
+            f"RL={wheels['RL']:.1f} RR={wheels['RR']:.1f} rad/s"
+        )
+        if send_hardware:
+            self._send_agv_hardware(v, vy, w)
 
     def reset_agv_odometry(self):
         """Reinicia la pose a (0, 0, 0)."""
@@ -1344,6 +1400,10 @@ class IndustrialPendantWindow(QMainWindow):
                 if line.startswith('OK:INVERT_DIR='):
                     self.statusBar().showMessage(f"ESP32 confirmó inversión de motor/encoder: {line.split('=',1)[1]}")
                     continue
+                if line.startswith('TEL:AGV:'):
+                    if hasattr(self, 'lbl_agv_hw_tel'):
+                        self.lbl_agv_hw_tel.setText(f"HW AGV: {line[8:]}")
+                    continue
                 if line.startswith('ERR:'):
                     if line.startswith('ERR:HOME:'):
                         self._home_calibration_pending = False
@@ -1488,7 +1548,8 @@ class IndustrialPendantWindow(QMainWindow):
         self._emergency_stopped = True
         self.gamepad_worker.set_inputs_enabled(False)
         self._cancel_trajectory()
-        self.drive_agv(0.0, 0.0)
+        self._last_agv_cmd = (0, 0, 0)
+        self.drive_agv(0.0, 0.0, send_hardware=False)
         if self.is_hardware_connected and self.serial_manager:
             self.serial_manager.send_raw("STOP\n")
         self.steppers_energized = False

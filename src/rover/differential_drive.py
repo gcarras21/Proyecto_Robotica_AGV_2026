@@ -22,13 +22,17 @@ class OdometryPose:
         return math.degrees(self.theta)
 
 class DifferentialDriveBase:
-    def __init__(self, wheel_radius_mm: float = 32.5, track_gauge_mm: float = 180.0):
+    def __init__(self, wheel_radius_mm: float = 32.5, track_gauge_mm: float = 180.0, wheelbase_mm: float = 220.0):
         self.r = wheel_radius_mm
         self.L = track_gauge_mm
+        self.lx = wheelbase_mm / 2.0
+        self.ly = track_gauge_mm / 2.0
         self.pose = OdometryPose()
         
         # Velocidades actuales
         self.linear_v = 0.0   # mm/s
+        self.linear_vx = 0.0  # mm/s
+        self.linear_vy = 0.0  # mm/s
         self.angular_w = 0.0  # rad/s
         self.last_update_time = time.time()
 
@@ -89,6 +93,53 @@ class DifferentialDriveBase:
             'FR': phi_r,  # Front Right (TB6612 #2 Canal A)
             'RR': phi_r   # Rear Right (TB6612 #2 Canal B)
         }
+
+    def inverse_kinematics_holonomic(self, target_vx: float, target_vy: float, target_w: float) -> Dict[str, float]:
+        """Cinemática inversa holonómica para 4 ruedas Mecanum 45° (rad/s)."""
+        k = self.lx + self.ly
+        return {
+            'FL': (target_vx - target_vy - k * target_w) / self.r,
+            'FR': (target_vx + target_vy + k * target_w) / self.r,
+            'RL': (target_vx + target_vy - k * target_w) / self.r,
+            'RR': (target_vx - target_vy + k * target_w) / self.r,
+        }
+
+    def update_odometry_holonomic(
+        self,
+        w_fl: float,
+        w_fr: float,
+        w_rl: float,
+        w_rr: float,
+        dt: float = None,
+    ) -> OdometryPose:
+        """Integra desplazamiento omnidireccional (vx, vy, omega) en coordenadas globales."""
+        now = time.time()
+        if dt is None:
+            dt = max(1e-4, now - self.last_update_time)
+        self.last_update_time = now
+
+        k = self.lx + self.ly
+        vx = (self.r / 4.0) * (w_fl + w_fr + w_rl + w_rr)
+        vy = (self.r / 4.0) * (-w_fl + w_fr + w_rl - w_rr)
+        omega = (self.r / (4.0 * k)) * (-w_fl + w_fr - w_rl + w_rr)
+
+        self.linear_vx = vx
+        self.linear_vy = vy
+        self.linear_v = math.hypot(vx, vy) * (1.0 if vx >= 0 else -1.0)
+        self.angular_w = omega
+
+        mid_theta = self.pose.theta + (omega * dt / 2.0)
+        cos_t = math.cos(mid_theta)
+        sin_t = math.sin(mid_theta)
+        self.pose.x += (vx * cos_t - vy * sin_t) * dt
+        self.pose.y += (vx * sin_t + vy * cos_t) * dt
+        self.pose.theta += omega * dt
+        self.pose.theta = math.atan2(math.sin(self.pose.theta), math.cos(self.pose.theta))
+
+        arena_limit = 420.0
+        self.pose.x = max(-arena_limit, min(arena_limit, self.pose.x))
+        self.pose.y = max(-arena_limit, min(arena_limit, self.pose.y))
+        return self.pose
 
     def reset_odometry(self, x: float = 0.0, y: float = 0.0, theta_rad: float = 0.0):
         self.pose.x = x

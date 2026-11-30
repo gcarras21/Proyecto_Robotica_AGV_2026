@@ -1,0 +1,544 @@
+/*
+ * ==============================================================================
+ *  PROYECTO: IMEC4410 - AGV 7-DOF (ESP32_A PRINCIPAL)
+ *  Carpeta: codigos esp32 temporales/AGV_ESPNow/
+ * ==============================================================================
+ *  Responsabilidades de ESP32_A (Chasis AGV):
+ *  1. Única radio ESP-NOW del robot (Canal 1) comunicándose con Maestro_ESPNow.
+ *  2. Puente interno por UART2 (Serial2: RX=GPIO 16, TX=GPIO 17 a 115200 baud)
+ *     hacia ESP32_B (Pruebas_Brazo):
+ *       - Comandos "AGV:..." los ejecuta localmente en las 4 ruedas Mecanum.
+ *       - "STOP" frena las 4 ruedas y además reenvía "STOP" al Brazo.
+ *       - Cualquier otro comando (B/H/C/P/Y/G, SET_HOME, STEP_EN, etc.) se
+ *         reenvía por Serial2 al Brazo, y la telemetría del Brazo regresa por ESP-NOW.
+ *  3. Control omnidireccional Mecanum 45° para 4 motores en 2x TB6612FNG
+ *     con compensación proporcional por encoders para desplazamiento recto 360°.
+ */
+
+#include <Arduino.h>
+#include <math.h>
+#include "espnow_protocol.h"
+
+// ==============================================================================
+// CONFIGURACIÓN DE TRANSPORTE ESP-NOW Y UART2 (RX=16, TX=17)
+// ==============================================================================
+#define USE_UNICAST_MAC    0
+#define PIN_UART_RX2      16
+#define PIN_UART_TX2      17
+#define UART_BRIDGE_BAUD 115200
+
+// ==============================================================================
+// PINOUT OFICIAL DE LOS 4 MOTORES Y ENCODERS EN ESP32_A
+// ==============================================================================
+// Delantera Izquierda (FL) - TB6612 #1 (U3 - Motor A)
+const int PIN_FL_PWM = 32;
+const int PIN_FL_IN1 = 33;
+const int PIN_FL_IN2 = 25;
+const int PIN_ENC_FL = 36; // GPIO36 (VP)
+
+// Delantera Derecha (FR) - TB6612 #1 (U3 - Motor B)
+const int PIN_FR_PWM = 26;
+const int PIN_FR_IN1 = 27;
+const int PIN_FR_IN2 = 14;
+const int PIN_ENC_FR = 39; // GPIO39 (VN)
+
+// Trasera Izquierda (RL) - TB6612 #2 (U4 - Motor A)
+const int PIN_RL_PWM = 19;
+const int PIN_RL_IN1 = 18;
+const int PIN_RL_IN2 = 5;
+const int PIN_ENC_RL = 34;
+
+// Trasera Derecha (RR) - TB6612 #2 (U4 - Motor B)
+const int PIN_RR_PWM = 4;
+const int PIN_RR_IN1 = 21;
+const int PIN_RR_IN2 = 22;
+const int PIN_ENC_RR = 35;
+
+// Banderas rápidas por si alguna rueda/strafe queda invertida por montaje
+#define INV_FL false
+#define INV_FR false
+#define INV_RL false
+#define INV_RR false
+#define MECANUM_INVERT_STRAFE false
+
+// ==============================================================================
+// PARÁMETROS DE ENCODERS, PWM Y SEGURIDAD
+// ==============================================================================
+const int   PULSOS_POR_VUELTA = 20;     // 20 ranuras del disco encoder
+const int   PWM_FREQ_HZ       = 20000;  // 20 kHz silencioso
+const int   PWM_RES_BITS      = 8;      // 0..255
+const int   PWM_MIN_MOVE      = 70;     // Vence fricción estática al moverse (>0)
+const int   PWM_MAX_DRIVE     = 255;
+const int   PWM_TRIM_LIMIT    = 45;     // Límite seguro de corrección por encoder
+const float KP_SYNC           = 1.6f;   // Ganancia heredada de prueba de sincronización
+const unsigned long CONTROL_PERIOD_MS   = 80;
+const unsigned long TELEMETRY_PERIOD_MS = 150;
+const unsigned long COMMAND_TIMEOUT_MS  = 380; // Deadman: frena si pierde enlace en movimiento
+
+// ==============================================================================
+// ESTRUCTURAS DE CONTROL DE RUEDAS
+// ==============================================================================
+enum WheelIdx { W_FL = 0, W_FR = 1, W_RL = 2, W_RR = 3, NUM_WHEELS = 4 };
+
+struct WheelPins {
+  int pwm;
+  int in1;
+  int in2;
+  int enc;
+  bool invert;
+};
+
+const WheelPins kWheels[NUM_WHEELS] = {
+  {PIN_FL_PWM, PIN_FL_IN1, PIN_FL_IN2, PIN_ENC_FL, INV_FL},
+  {PIN_FR_PWM, PIN_FR_IN1, PIN_FR_IN2, PIN_ENC_FR, INV_FR},
+  {PIN_RL_PWM, PIN_RL_IN1, PIN_RL_IN2, PIN_ENC_RL, INV_RL},
+  {PIN_RR_PWM, PIN_RR_IN1, PIN_RR_IN2, PIN_ENC_RR, INV_RR},
+};
+
+volatile long wheelPulses[NUM_WHEELS] = {0, 0, 0, 0};
+long prevPulses[NUM_WHEELS]           = {0, 0, 0, 0};
+
+void IRAM_ATTR isrFL() { wheelPulses[W_FL]++; }
+void IRAM_ATTR isrFR() { wheelPulses[W_FR]++; }
+void IRAM_ATTR isrRL() { wheelPulses[W_RL]++; }
+void IRAM_ATTR isrRR() { wheelPulses[W_RR]++; }
+
+float targetPct[NUM_WHEELS]  = {0, 0, 0, 0}; // -100..100 por rueda
+int   trimPwm[NUM_WHEELS]    = {0, 0, 0, 0};
+int   appliedPwm[NUM_WHEELS] = {0, 0, 0, 0}; // PWM con signo aplicado (-255..255)
+float wheelRpm[NUM_WHEELS]   = {0, 0, 0, 0};
+
+float cmdVxPct = 0.0f;
+float cmdVyPct = 0.0f;
+float cmdWPct  = 0.0f;
+
+unsigned long lastDriveCmdMillis = 0;
+unsigned long lastControlMillis  = 0;
+unsigned long lastTelMillis      = 0;
+
+// ==============================================================================
+// VARIABLES DE TRANSPORTE ESP-NOW + UART2
+// ==============================================================================
+const uint8_t kBroadcastMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+const uint8_t kMasterMac[6]    = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+const uint8_t *kEspNowPeerMac  = (USE_UNICAST_MAC ? kMasterMac : kBroadcastMac);
+
+espnow_proto::RxQueue<24> espNowRxQueue;
+uint16_t espNowTxSeq = 0;
+bool     hasLastRx   = false;
+uint8_t  lastRxSrc   = 0;
+uint16_t lastRxSeq   = 0;
+unsigned long lastRxMs = 0;
+
+String usbSerialBuf = "";
+String armUartBuf   = "";
+
+// ==============================================================================
+// FUNCIONES DE POTENCIA Y MEZCLA MECANUM 45°
+// ==============================================================================
+void writeWheelPwm(uint8_t idx, int duty) {
+#if defined(ESP_ARDUINO_VERSION) && ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
+  ledcWrite(kWheels[idx].pwm, duty);
+#else
+  ledcWrite(idx, duty);
+#endif
+}
+
+void setWheelSigned(uint8_t idx, int signedPwm) {
+  signedPwm = constrain(signedPwm, -PWM_MAX_DRIVE, PWM_MAX_DRIVE);
+  appliedPwm[idx] = signedPwm;
+
+  if (signedPwm == 0) {
+    digitalWrite(kWheels[idx].in1, LOW);
+    digitalWrite(kWheels[idx].in2, LOW);
+    writeWheelPwm(idx, 0);
+    return;
+  }
+
+  bool forward = (signedPwm > 0);
+  if (kWheels[idx].invert) forward = !forward;
+
+  if (forward) {
+    digitalWrite(kWheels[idx].in1, HIGH);
+    digitalWrite(kWheels[idx].in2, LOW);
+  } else {
+    digitalWrite(kWheels[idx].in1, LOW);
+    digitalWrite(kWheels[idx].in2, HIGH);
+  }
+  writeWheelPwm(idx, abs(signedPwm));
+}
+
+void brakeAllWheels() {
+  cmdVxPct = cmdVyPct = cmdWPct = 0.0f;
+  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+    targetPct[i] = 0.0f;
+    trimPwm[i] = 0;
+    setWheelSigned(i, 0);
+  }
+}
+
+void setHolonomicTargets(float vxPct, float vyPct, float wPct) {
+  cmdVxPct = constrain(vxPct, -100.0f, 100.0f);
+  cmdVyPct = constrain(vyPct, -100.0f, 100.0f);
+  cmdWPct  = constrain(wPct,  -100.0f, 100.0f);
+
+  float vyEff = MECANUM_INVERT_STRAFE ? -cmdVyPct : cmdVyPct;
+
+  // Mezcla Mecanum 45° (X-pattern):
+  // +vx = adelante, +vy = lateral izquierda, +w = giro antihorario
+  float raw[NUM_WHEELS] = {
+    cmdVxPct - vyEff - cmdWPct, // FL
+    cmdVxPct + vyEff + cmdWPct, // FR
+    cmdVxPct + vyEff - cmdWPct, // RL
+    cmdVxPct - vyEff + cmdWPct  // RR
+  };
+
+  // Normalizar si cualquier rueda excede 100% para conservar la trayectoria recta exacta
+  float maxMag = 0.0f;
+  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+    maxMag = max(maxMag, fabsf(raw[i]));
+  }
+  if (maxMag > 100.0f) {
+    float scale = 100.0f / maxMag;
+    for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+      raw[i] *= scale;
+    }
+  }
+
+  bool wasAnyActive = false;
+  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+    if (fabsf(targetPct[i]) >= 5.0f) {
+      wasAnyActive = true;
+      break;
+    }
+  }
+
+  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+    if (fabsf(raw[i]) < 5.0f) {
+      raw[i] = 0.0f;
+    }
+    // Reiniciar trim si la rueda frena o cambia de signo para evitar rebotes
+    if ((raw[i] == 0.0f) || ((raw[i] > 0) != (targetPct[i] > 0))) {
+      trimPwm[i] = 0;
+    }
+    targetPct[i] = raw[i];
+  }
+  lastDriveCmdMillis = millis();
+
+  if (!wasAnyActive) {
+    noInterrupts();
+    for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+      prevPulses[i] = wheelPulses[i];
+    }
+    interrupts();
+    lastControlMillis = lastDriveCmdMillis;
+    for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+      int mag = basePwmForTarget(targetPct[i]);
+      setWheelSigned(i, (targetPct[i] > 0.0f) ? mag : -mag);
+    }
+  }
+}
+
+int basePwmForTarget(float pct) {
+  float mag = fabsf(pct);
+  if (mag < 5.0f) return 0;
+  float scaled = PWM_MIN_MOVE + ((mag - 5.0f) / 95.0f) * (PWM_MAX_DRIVE - PWM_MIN_MOVE);
+  return constrain((int)roundf(scaled), PWM_MIN_MOVE, PWM_MAX_DRIVE);
+}
+
+void updateWheelsAndEncoders() {
+  unsigned long now = millis();
+
+  // Watchdog de seguridad si se deja de recibir AGV:D mientras avanzaba
+  bool anyActive = false;
+  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+    if (fabsf(targetPct[i]) >= 5.0f) {
+      anyActive = true;
+      break;
+    }
+  }
+  if (anyActive && (now - lastDriveCmdMillis >= COMMAND_TIMEOUT_MS)) {
+    brakeAllWheels();
+    return;
+  }
+
+  if (now - lastControlMillis < CONTROL_PERIOD_MS) {
+    return;
+  }
+  unsigned long dt = now - lastControlMillis;
+  lastControlMillis = now;
+
+  // Lectura atómica de pulsos de los 4 encoders
+  long act[NUM_WHEELS];
+  noInterrupts();
+  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+    act[i] = wheelPulses[i];
+  }
+  interrupts();
+
+  long d[NUM_WHEELS];
+  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+    d[i] = act[i] - prevPulses[i];
+    prevPulses[i] = act[i];
+    float rpmMag = ((float)d[i] / PULSOS_POR_VUELTA) * (60000.0f / max(1UL, dt));
+    float sign   = (appliedPwm[i] < 0) ? -1.0f : (appliedPwm[i] > 0 ? 1.0f : 0.0f);
+    wheelRpm[i]  = sign * rpmMag;
+  }
+
+  if (!anyActive) {
+    for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+      trimPwm[i] = 0;
+      setWheelSigned(i, 0);
+    }
+    return;
+  }
+
+  // Calcular velocidad normalizada promedio sobre ruedas activas que sí generan pulsos
+  float sumNorm = 0.0f;
+  int   cntActiveWithPulses = 0;
+  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+    float ratio = fabsf(targetPct[i]) / 100.0f;
+    if (ratio >= 0.25f && d[i] > 0) {
+      sumNorm += ((float)d[i]) / ratio;
+      cntActiveWithPulses++;
+    }
+  }
+  float avgNormPulses = (cntActiveWithPulses >= 2) ? (sumNorm / cntActiveWithPulses) : 0.0f;
+
+  // Aplicar feedforward + compensación proporcional para conservar trayectoria recta 360°
+  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+    float pct = targetPct[i];
+    if (fabsf(pct) < 5.0f) {
+      trimPwm[i] = 0;
+      setWheelSigned(i, 0);
+      continue;
+    }
+
+    int baseMag = basePwmForTarget(pct);
+    float ratio = fabsf(pct) / 100.0f;
+
+    if (avgNormPulses >= 1.0f && ratio >= 0.25f) {
+      float expectedPulses = avgNormPulses * ratio;
+      float errPulses      = expectedPulses - (float)d[i];
+      float nextTrim       = 0.65f * trimPwm[i] + KP_SYNC * errPulses;
+      trimPwm[i] = constrain((int)roundf(nextTrim), -PWM_TRIM_LIMIT, PWM_TRIM_LIMIT);
+    } else if (cntActiveWithPulses == 0) {
+      trimPwm[i] = 0;
+    }
+
+    int finalMag = constrain(baseMag + trimPwm[i], 55, PWM_MAX_DRIVE);
+    setWheelSigned(i, (pct > 0.0f) ? finalMag : -finalMag);
+  }
+}
+
+// ==============================================================================
+// COMUNICACIÓN ESP-NOW Y REENVÍO CON ESP32_B (SERIAL2)
+// ==============================================================================
+#if defined(ESP_ARDUINO_VERSION) && ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
+void onAgvEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *incomingData, int len) {
+  (void)info;
+#else
+void onAgvEspNowRecv(const uint8_t *mac, const uint8_t *incomingData, int len) {
+  (void)mac;
+#endif
+  espnow_proto::Packet pkt;
+  if (!espnow_proto::isValidPacket(incomingData, len, pkt)) {
+    return;
+  }
+  if (pkt.src_id == espnow_proto::kNodeAgv) {
+    return;
+  }
+  if (pkt.dst_id != espnow_proto::kNodeAgv && pkt.dst_id != espnow_proto::kNodeBroadcast) {
+    return;
+  }
+  espNowRxQueue.push(pkt);
+}
+
+bool isDuplicatePacket(const espnow_proto::Packet &pkt, unsigned long nowMs) {
+  if (hasLastRx &&
+      pkt.src_id == lastRxSrc &&
+      pkt.seq == lastRxSeq &&
+      (uint32_t)(nowMs - lastRxMs) < 500UL) {
+    return true;
+  }
+  hasLastRx = true;
+  lastRxSrc = pkt.src_id;
+  lastRxSeq = pkt.seq;
+  lastRxMs  = nowMs;
+  return false;
+}
+
+void sendToMaster(const String &line, uint8_t msgType = espnow_proto::kMsgRespLine) {
+  espnow_proto::Packet pkt = espnow_proto::makePacket(
+      espnow_proto::kNodeAgv,
+      USE_UNICAST_MAC ? espnow_proto::kNodeMaster : espnow_proto::kNodeBroadcast,
+      msgType,
+      ++espNowTxSeq,
+      line.c_str());
+  esp_now_send(kEspNowPeerMac, reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt));
+}
+
+void processAgvOrBridgeLine(String &cmd) {
+  cmd.trim();
+  if (cmd.length() == 0) return;
+
+  // 1. Paro total: frena chasis Y reenvía STOP al Brazo por Serial2
+  if (cmd == "STOP") {
+    brakeAllWheels();
+    Serial2.println("STOP");
+    sendToMaster("OK:AGV:STOP");
+    return;
+  }
+
+  // 2. Comandos propios del AGV
+  if (cmd == "AGV:STOP") {
+    brakeAllWheels();
+    sendToMaster("OK:AGV:STOP");
+    return;
+  }
+
+  if (cmd == "AGV:PING") {
+    sendToMaster("OK:AGV:PONG");
+    return;
+  }
+
+  if (cmd == "AGV:RESET_ENC") {
+    noInterrupts();
+    for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+      wheelPulses[i] = 0;
+      prevPulses[i]  = 0;
+    }
+    interrupts();
+    sendToMaster("OK:AGV:ENC_RESET");
+    return;
+  }
+
+  // Comando de conducción holonómica: AGV:D:<vxPct>,<vyPct>,<wPct>
+  if (cmd.startsWith("AGV:D:")) {
+    String args = cmd.substring(6);
+    int c1 = args.indexOf(',');
+    int c2 = args.indexOf(',', c1 + 1);
+    if (c1 > 0 && c2 > c1) {
+      float vx = args.substring(0, c1).toFloat();
+      float vy = args.substring(c1 + 1, c2).toFloat();
+      float w  = args.substring(c2 + 1).toFloat();
+      if (isfinite(vx) && isfinite(vy) && isfinite(w)) {
+        setHolonomicTargets(vx, vy, w);
+      }
+    }
+    return;
+  }
+
+  // 3. Cualquier otro comando (B/H/C/P/Y/G, SET_HOME, STEP_EN, INV_DIR, ENC, PING) -> UART2 Brazo
+  Serial2.println(cmd);
+}
+
+void setup() {
+  Serial.begin(115200);
+  usbSerialBuf.reserve(espnow_proto::kMaxPayload + 16);
+  armUartBuf.reserve(espnow_proto::kMaxPayload + 16);
+
+  // 1. Enlace UART físico oficial con ESP32_B (Brazo): RX=16, TX=17
+  Serial2.begin(UART_BRIDGE_BAUD, SERIAL_8N1, PIN_UART_RX2, PIN_UART_TX2);
+
+  // 2. Configurar salidas PWM y dirección de los 4 motores
+  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+    pinMode(kWheels[i].in1, OUTPUT);
+    pinMode(kWheels[i].in2, OUTPUT);
+#if defined(ESP_ARDUINO_VERSION) && ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
+    ledcAttach(kWheels[i].pwm, PWM_FREQ_HZ, PWM_RES_BITS);
+#else
+    ledcSetup(i, PWM_FREQ_HZ, PWM_RES_BITS);
+    ledcAttachPin(kWheels[i].pwm, i);
+#endif
+    pinMode(kWheels[i].enc, INPUT);
+  }
+  brakeAllWheels();
+
+  // Encoders con interrupción por flanco de bajada
+  attachInterrupt(digitalPinToInterrupt(PIN_ENC_FL), isrFL, FALLING);
+  attachInterrupt(digitalPinToInterrupt(PIN_ENC_FR), isrFR, FALLING);
+  attachInterrupt(digitalPinToInterrupt(PIN_ENC_RL), isrRL, FALLING);
+  attachInterrupt(digitalPinToInterrupt(PIN_ENC_RR), isrRR, FALLING);
+
+  // 3. Inicializar radio ESP-NOW principal del robot
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  espnow_proto::lockChannel(espnow_proto::kChannel);
+
+  if (esp_now_init() != ESP_OK) {
+    Serial.println("ERR:AGV:ESPNOW_INIT_FAILED");
+  } else {
+    esp_now_register_recv_cb(onAgvEspNowRecv);
+    if (!espnow_proto::ensurePeer(kEspNowPeerMac, espnow_proto::kChannel)) {
+      Serial.println("ERR:AGV:ESPNOW_PEER_FAILED");
+    } else {
+      Serial.print("[AGV_ESPNOW] Listo (4 Mecanum + UART2 RX16/TX17) | MAC=");
+      Serial.println(WiFi.macAddress());
+    }
+  }
+
+  lastControlMillis = millis();
+  lastTelMillis     = millis();
+}
+
+void loop() {
+  // 1. Procesar paquetes ESP-NOW entrantes desde Maestro_ESPNow
+  espnow_proto::Packet pkt;
+  int drained = 0;
+  while (drained < 8 && espNowRxQueue.pop(pkt)) {
+    drained++;
+    if (pkt.msg_type == espnow_proto::kMsgCmdLine && !isDuplicatePacket(pkt, millis())) {
+      String cmd(pkt.payload);
+      processAgvOrBridgeLine(cmd);
+    }
+  }
+
+  // 2. Permitir también pruebas locales directas por USB Serial en ESP32_A
+  while (Serial.available() > 0) {
+    char c = static_cast<char>(Serial.read());
+    if (c == '\n' || c == '\r') {
+      if (usbSerialBuf.length() > 0) {
+        processAgvOrBridgeLine(usbSerialBuf);
+        usbSerialBuf = "";
+      }
+    } else if (usbSerialBuf.length() < espnow_proto::kMaxPayload - 1) {
+      usbSerialBuf += c;
+    }
+  }
+
+  // 3. Puente de vuelta: todo lo que envíe ESP32_B (Brazo) por TX->RX2 va a ESP-NOW
+  while (Serial2.available() > 0) {
+    char c = static_cast<char>(Serial2.read());
+    if (c == '\n' || c == '\r') {
+      if (armUartBuf.length() > 0) {
+        armUartBuf.trim();
+        if (armUartBuf.length() > 0) {
+          uint8_t msgType = armUartBuf.startsWith("TEL:")
+                                ? espnow_proto::kMsgTelLine
+                                : espnow_proto::kMsgRespLine;
+          sendToMaster(armUartBuf, msgType);
+        }
+        armUartBuf = "";
+      }
+    } else if (armUartBuf.length() < espnow_proto::kMaxPayload - 1) {
+      armUartBuf += c;
+    }
+  }
+
+  // 4. Lazo de control de los 4 motores con encoders
+  updateWheelsAndEncoders();
+
+  // 5. Telemetría periódica del AGV hacia la PC cada 150 ms
+  unsigned long nowMs = millis();
+  if (nowMs - lastTelMillis >= TELEMETRY_PERIOD_MS) {
+    lastTelMillis = nowMs;
+    String tel = "TEL:AGV:PWM:";
+    tel += String(appliedPwm[W_FL]) + "," + String(appliedPwm[W_FR]) + "," +
+           String(appliedPwm[W_RL]) + "," + String(appliedPwm[W_RR]);
+    tel += ":RPM:";
+    tel += String((int)roundf(wheelRpm[W_FL])) + "," + String((int)roundf(wheelRpm[W_FR])) + "," +
+           String((int)roundf(wheelRpm[W_RL])) + "," + String((int)roundf(wheelRpm[W_RR]));
+    sendToMaster(tel, espnow_proto::kMsgTelLine);
+  }
+}

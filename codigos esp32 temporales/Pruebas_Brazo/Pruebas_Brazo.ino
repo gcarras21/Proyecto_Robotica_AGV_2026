@@ -16,8 +16,8 @@
 // ==========================================
 // TRANSPORTE INALÁMBRICO Y PUENTE UART PCB
 // ==========================================
-#define ENABLE_DIRECT_ESPNOW 1   // 1 = Enlace directo Maestro <-> Brazo por ESP-NOW (mientras no montan el AGV)
-#define ENABLE_UART_BRIDGE   0   // 1 = Habilitar UART2 (RX2/TX2) cuando confirmen pines del segundo ESP32 AGV
+#define ENABLE_DIRECT_ESPNOW 0   // 0 = Radio apagada en Brazo (usa UART2 RX/TX desde ESP32_A)
+#define ENABLE_UART_BRIDGE   1   // 1 = Enlace oficial Serial2 (RX=16, TX=17 a 115200 baud)
 #define USE_UNICAST_MAC      0   // 0 = Broadcast FF:FF:FF:FF:FF:FF (sin MACs), 1 = MAC fija del Maestro
 #define PIN_UART_RX2        16
 #define PIN_UART_TX2        17

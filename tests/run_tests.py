@@ -125,5 +125,34 @@ class TestRoboticsStack(unittest.TestCase):
         pwm_180 = float(np.interp(180, sim_pts, pwm_pts))
         self.assertEqual(int(round(pwm_180)), 160)
 
+    def test_rover_mecanum_holonomic_motion(self):
+        from src.rover.differential_drive import DifferentialDriveBase
+        rover = DifferentialDriveBase(wheel_radius_mm=32.5, track_gauge_mm=180.0, wheelbase_mm=220.0)
+
+        # Desplazamiento lateral izquierdo puro (+vy): FL y RR negativos, FR y RL positivos
+        strafe_l = rover.inverse_kinematics_holonomic(0.0, 150.0, 0.0)
+        self.assertLess(strafe_l['FL'], 0.0)
+        self.assertGreater(strafe_l['FR'], 0.0)
+        self.assertGreater(strafe_l['RL'], 0.0)
+        self.assertLess(strafe_l['RR'], 0.0)
+        pose_l = rover.update_odometry_holonomic(
+            strafe_l['FL'], strafe_l['FR'], strafe_l['RL'], strafe_l['RR'], dt=1.0
+        )
+        self.assertAlmostEqual(pose_l.x, 0.0, places=3)
+        self.assertAlmostEqual(pose_l.y, 150.0, places=2)
+        self.assertAlmostEqual(pose_l.theta, 0.0, places=4)
+
+        # Movimiento diagonal recto (+vx, -vy) a 45°: FR y RL en 0, FL y RR iguales
+        diag = rover.inverse_kinematics_holonomic(130.0, -130.0, 0.0)
+        self.assertAlmostEqual(diag['FL'], diag['RR'], places=4)
+        self.assertAlmostEqual(diag['FR'], 0.0, places=4)
+        self.assertAlmostEqual(diag['RL'], 0.0, places=4)
+        rover.reset_odometry()
+        pose_d = rover.update_odometry_holonomic(
+            diag['FL'], diag['FR'], diag['RL'], diag['RR'], dt=1.0
+        )
+        self.assertAlmostEqual(pose_d.x, 130.0, places=2)
+        self.assertAlmostEqual(pose_d.y, -130.0, places=2)
+
 if __name__ == "__main__":
     unittest.main()

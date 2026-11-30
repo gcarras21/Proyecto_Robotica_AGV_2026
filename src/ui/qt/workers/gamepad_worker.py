@@ -12,6 +12,7 @@ except ImportError:
 class GamepadWorker(QThread):
     telemetry_updated = pyqtSignal(dict)
     agv_drive_cmd = pyqtSignal(float, float, float, float, float)
+    agv_omni_cmd = pyqtSignal(float, float, float)  # vx mm/s, vy mm/s, w rad/s
     arm_cartesian_cmd = pyqtSignal(float, float, float)
     arm_jog_cmd = pyqtSignal(float, float, float)  # radio mm, base grados, Z mm
     arm_wrist_cmd = pyqtSignal(int, int)
@@ -49,6 +50,7 @@ class GamepadWorker(QThread):
 
     def _stop_agv(self):
         self.agv_drive_cmd.emit(0.0, 0.0, 0.0, 0.0, 0.0)
+        self.agv_omni_cmd.emit(0.0, 0.0, 0.0)
 
     def poll_once(self):
         """Un ciclo verificable sin iniciar hilos ni requerir mandos físicos."""
@@ -78,25 +80,33 @@ class GamepadWorker(QThread):
         _, thumbs2, buttons2 = self._read_slot(self.arm_slot)
         lt, rt = (self._deadzone(v, 0.08) for v in triggers)
         steer = self._deadzone(thumbs1[0][0])
+        m1_rx, m1_ry = (self._deadzone(v) for v in thumbs1[1])
         (lx, ly), (rx, ry) = thumbs2
         lx, ly, rx, ry = (self._deadzone(v) for v in (lx, ly, rx, ry))
         telemetry = {
             "connected_slots": active, "agv_slot": self.agv_slot, "arm_slot": self.arm_slot,
             "m1_connected": self.agv_slot >= 0, "m2_connected": self.arm_slot >= 0,
             "arm_authorized": self.arm_authorized, "rt": rt, "lt": lt, "steer": steer,
+            "m1_rx": m1_rx, "m1_ry": m1_ry,
             "m2_lx": lx, "m2_ly": ly, "m2_rx": rx, "m2_ry": ry,
         }
         now = time.perf_counter()
         if self._needs_neutral:
-            neutral = not any((lt, rt, steer, lx, ly, rx, ry)) and not any(buttons1.values()) and not any(buttons2.values())
+            neutral = (not any((lt, rt, steer, m1_rx, m1_ry, lx, ly, rx, ry)) and
+                       not any(buttons1.values()) and not any(buttons2.values()))
             if neutral and self.inputs_enabled:
                 self._needs_neutral = False
 
         if not self.inputs_enabled or self._needs_neutral:
             self._stop_agv()
         else:
-            # Se emite también cero al soltar gatillos o desconectar el AGV.
-            self.agv_drive_cmd.emit((rt - lt) * 260.0, -steer * 2.2, rt, lt, steer)
+            # Se emite también cero al soltar gatillos/sticks o desconectar el AGV.
+            vx_trig = (rt - lt) * 260.0
+            w_cmd = -steer * 2.2
+            vx_omni = max(-260.0, min(260.0, vx_trig + m1_ry * 260.0))
+            vy_omni = -m1_rx * 260.0
+            self.agv_drive_cmd.emit(vx_trig, w_cmd, rt, lt, steer)
+            self.agv_omni_cmd.emit(vx_omni, vy_omni, w_cmd)
             m1_x = buttons1.get('X', False)
             if len(active) >= 2 and m1_x and not self.m1_x_prev:
                 self.set_arm_authorized(not self.arm_authorized)

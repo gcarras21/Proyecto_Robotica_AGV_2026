@@ -72,6 +72,9 @@ bool isCriticalDiscreteCommand(const String &cmd) {
          cmd == "ENC" ||
          cmd == "STATUS" ||
          cmd == "STOP" ||
+         cmd == "AGV:STOP" ||
+         cmd == "AGV:PING" ||
+         cmd == "AGV:RESET_ENC" ||
          cmd == "HOME" ||
          cmd == "SET_HOME" ||
          cmd == "SET_ZERO:1" ||

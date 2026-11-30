@@ -401,3 +401,25 @@ def test_home_calibration_waits_for_esp32_ack_and_does_not_power_motors(window):
     window.set_current_as_home()
     feed_shoulder(window,'OK:HOME_SAVED_NVS:90.0')
     assert window.servos['H'] == 90
+
+
+def test_agv_right_stick_omnidirectional_drive_and_telemetry(pad, window):
+    worker, device = pad
+    omni = []
+    worker.agv_omni_cmd.connect(lambda *vals: omni.append(vals))
+    device.data[0]['thumbs'] = ((0.0, 0.0), (1.0, 0.5))
+    worker.poll_once()
+    assert omni[-1][0] == pytest.approx(130.0)
+    assert omni[-1][1] == pytest.approx(-260.0)
+    assert omni[-1][2] == pytest.approx(0.0)
+
+    window.serial_manager.send_raw.reset_mock()
+    window.on_agv_omni_cmd(130.0, -260.0, 0.0)
+    window.serial_manager.send_raw.assert_called_with('AGV:D:50,-100,0\n')
+    assert window.rover.pose.x > 0.0 and window.rover.pose.y < 0.0
+
+    window.on_agv_omni_cmd(0.0, 0.0, 0.0)
+    window.serial_manager.send_raw.assert_called_with('AGV:D:0,0,0\n')
+    feed_shoulder(window, 'TEL:AGV:PWM:120,-120,-120,120:RPM:85,-85,-85,85')
+    assert 'RPM:85,-85,-85,85' in window.lbl_agv_hw_tel.text()
+

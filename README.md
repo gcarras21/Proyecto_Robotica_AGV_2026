@@ -46,7 +46,7 @@ Antes de realizar modificaciones, los agentes de Antigravity leen automáticamen
 
 ### 1. Requisitos
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 ### 2. Ejecutar Pruebas

@@ -65,7 +65,7 @@ class GLRobotViewport(QOpenGLWidget):
 
     def initializeGL(self):
         """Inicializa el contexto y las capacidades OpenGL en la GPU."""
-        gl.glClearColor(0.082, 0.075, 0.071, 1.0) # #151312 (Warm Dark Slate Aesthetic)
+        gl.glClearColor(0.086, 0.082, 0.071, 1.0) # #161512 (Golden Taupe Dark Charcoal Aesthetic)
         gl.glEnable(gl.GL_DEPTH_TEST)
         gl.glDepthFunc(gl.GL_LEQUAL)
         gl.glShadeModel(gl.GL_SMOOTH)
@@ -86,9 +86,9 @@ class GLRobotViewport(QOpenGLWidget):
 
         # Luz ambiental y difusa cálida de precisión
         gl.glLightfv(gl.GL_LIGHT0, gl.GL_POSITION, [600.0, -800.0, 1500.0, 1.0])
-        gl.glLightfv(gl.GL_LIGHT0, gl.GL_DIFFUSE, [1.0, 0.96, 0.92, 1.0])
-        gl.glLightfv(gl.GL_LIGHT0, gl.GL_AMBIENT, [0.32, 0.28, 0.25, 1.0])
-        gl.glLightfv(gl.GL_LIGHT0, gl.GL_SPECULAR, [0.45, 0.42, 0.40, 1.0])
+        gl.glLightfv(gl.GL_LIGHT0, gl.GL_DIFFUSE, [1.0, 0.98, 0.90, 1.0])
+        gl.glLightfv(gl.GL_LIGHT0, gl.GL_AMBIENT, [0.34, 0.31, 0.26, 1.0])
+        gl.glLightfv(gl.GL_LIGHT0, gl.GL_SPECULAR, [0.48, 0.44, 0.38, 1.0])
 
         self.quadric = gluNewQuadric()
 
@@ -152,22 +152,22 @@ class GLRobotViewport(QOpenGLWidget):
 
         # Badge de FPS y Telemetría en esquina superior izquierda
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(27, 24, 22, 220))
+        painter.setBrush(QColor(29, 27, 23, 230))
         painter.drawRoundedRect(10, 10, 240, 75, 8, 8)
 
         # Texto HUD
         painter.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        painter.setPen(QColor("#FF7A00"))
+        painter.setPen(QColor("#D4AF37"))
         painter.drawText(20, 30, f"RENDER GPU: {self.fps:.1f} FPS")
 
         painter.setFont(QFont("Segoe UI", 9))
-        painter.setPen(QColor("#FBF7F5"))
+        painter.setPen(QColor("#FDFBD4"))
         painter.drawText(20, 50, f"AGV: X={self.agv_x:.1f} | Y={self.agv_y:.1f} mm")
         painter.drawText(20, 68, f"Orientación: {math.degrees(self.agv_theta):.1f}°")
 
         # Ayuda de controles en esquina inferior derecha
         painter.setFont(QFont("Segoe UI", 8))
-        painter.setPen(QColor("#A49990"))
+        painter.setPen(QColor("#B8B2A2"))
         hint = "Clic Izq: Orbitar | Clic Der: Paneo | Rueda: Zoom | Doble Clic: Reset"
         w_hint = painter.fontMetrics().horizontalAdvance(hint)
         painter.drawText(self.width() - w_hint - 12, self.height() - 10, hint)
@@ -183,7 +183,7 @@ class GLRobotViewport(QOpenGLWidget):
 
         # 1. Cuadrícula del piso de 2000 x 2000 mm (intervalos de 250 mm)
         gl.glLineWidth(1.0)
-        gl.glColor4f(0.24, 0.20, 0.18, 0.5)
+        gl.glColor4f(0.26, 0.23, 0.19, 0.5)
         gl.glBegin(gl.GL_LINES)
         for i in range(0, 2001, 250):
             # Líneas Y (constante X)
@@ -196,7 +196,7 @@ class GLRobotViewport(QOpenGLWidget):
 
         # 2. Ejes principales y marcas de 500 mm
         gl.glLineWidth(1.8)
-        gl.glColor4f(0.42, 0.32, 0.26, 0.7)
+        gl.glColor4f(0.46, 0.41, 0.32, 0.7)
         gl.glBegin(gl.GL_LINES)
         for i in range(500, 2000, 500):
             gl.glVertex3f(float(i), 0.0, 0.1)
@@ -207,17 +207,17 @@ class GLRobotViewport(QOpenGLWidget):
 
         # 3. Muros perimetrales oficiales (altura 150 mm)
         gl.glEnable(gl.GL_LIGHTING)
-        gl.glColor4f(0.18, 0.15, 0.14, 0.4) # Muros translúcidos
+        gl.glColor4f(0.18, 0.16, 0.14, 0.4) # Muros translúcidos
         h_wall = 150.0
         self._draw_quad_wall(0, 0, 2000, 0, h_wall)
         self._draw_quad_wall(2000, 0, 2000, 2000, h_wall)
         self._draw_quad_wall(2000, 2000, 0, 2000, h_wall)
         self._draw_quad_wall(0, 2000, 0, 0, h_wall)
 
-        # Marco perimetral superior naranja brillante
+        # Marco perimetral superior dorado brillante
         gl.glDisable(gl.GL_LIGHTING)
         gl.glLineWidth(2.5)
-        gl.glColor3f(1.0, 0.48, 0.0) # #FF7A00
+        gl.glColor3f(0.831, 0.686, 0.216) # #D4AF37
         gl.glBegin(gl.GL_LINE_LOOP)
         gl.glVertex3f(0.0, 0.0, h_wall)
         gl.glVertex3f(2000.0, 0.0, h_wall)
@@ -235,8 +235,8 @@ class GLRobotViewport(QOpenGLWidget):
         # B3: [1500..2000, 550..1050] (500x500x150 mm)
         self._draw_solid_box_bounds(1500, 2000, 550, 1050, 0, 150)
 
-        # 5. GATE-1: Pórtico amarillo en [0..550, 1030..1070] (Z_clear = 310 mm, lintel 310..350)
-        gl.glColor4f(0.918, 0.702, 0.031, 0.95) # #EAB308
+        # 5. GATE-1: Pórtico dorado en [0..550, 1030..1070] (Z_clear = 310 mm, lintel 310..350)
+        gl.glColor4f(0.831, 0.686, 0.216, 0.95) # #D4AF37
         self._draw_solid_box_bounds(0, 550, 1030, 1070, 310, 350)
 
         # 6. Zonas de Despliegue (Verde) y Extracción (Roja) en el piso
@@ -307,7 +307,7 @@ class GLRobotViewport(QOpenGLWidget):
             return
         gl.glDisable(gl.GL_LIGHTING)
         gl.glLineWidth(2.5)
-        gl.glColor4f(1.0, 0.60, 0.25, 0.85) # Sunset amber trail
+        gl.glColor4f(0.741, 0.718, 0.420, 0.85) # Golden Taupe trail
         gl.glBegin(gl.GL_LINE_STRIP)
         for tx, ty in self.agv_trail:
             gl.glVertex3f(tx, ty, 2.0)
@@ -328,19 +328,19 @@ class GLRobotViewport(QOpenGLWidget):
         gl.glTranslatef(0.0, 0.0, z_base + h / 2.0)
         
         # Color del chasis: Warm Dark Graphite
-        gl.glColor3f(0.15, 0.13, 0.12) # #26211E
+        gl.glColor3f(0.14, 0.13, 0.11) # #24211C
         self._draw_box(l, w, h)
 
         # Cubierta superior decorativa en tono cálido
         gl.glPushMatrix()
         gl.glTranslatef(0.0, 0.0, h/2.0 + 0.5)
-        gl.glColor3f(0.22, 0.19, 0.17)
+        gl.glColor3f(0.22, 0.20, 0.17)
         self._draw_box(l * 0.92, w * 0.92, 1.0)
         gl.glPopMatrix()
 
-        # Flecha de orientación frontal naranja
+        # Flecha de orientación frontal caramelo/ochre
         gl.glDisable(gl.GL_LIGHTING)
-        gl.glColor3f(1.0, 0.620, 0.392) # #FF9E64
+        gl.glColor3f(0.808, 0.537, 0.275) # #CE8946
         gl.glLineWidth(3.5)
         gl.glBegin(gl.GL_LINES)
         gl.glVertex3f(0.0, 0.0, h/2.0 + 2.0)
@@ -371,8 +371,8 @@ class GLRobotViewport(QOpenGLWidget):
             # Orientar rueda perpendicular al eje Y
             gl.glRotatef(90.0, 1.0, 0.0, 0.0)
 
-            # Neumático/Rodillo Amarillo 60MM-K (#FFCC00)
-            gl.glColor3f(1.0, 0.8, 0.0)
+            # Neumático/Rodillo Dorado Metálico (#D4AF37)
+            gl.glColor3f(0.831, 0.686, 0.216)
             gluCylinder(self.quadric, wheel_r, wheel_r, wheel_w, 24, 1)
             gluDisk(self.quadric, wheel_r * 0.45, wheel_r, 24, 1)
             gl.glPushMatrix()
@@ -458,12 +458,12 @@ class GLRobotViewport(QOpenGLWidget):
             # Eslabón Muñeca a Punta Garra (L5 = 110mm)
             self._draw_link_cylinder(pts[4], pts[5], radius=9.0, color=(0.88, 0.85, 0.82))
 
-            # Esferas de Articulación (#FFAD3D) en cada junta y vértice
+            # Esferas de Articulación (#D4AF37) en cada junta y vértice
             sphere_radii = [18.0, 17.0, 14.0, 16.0, 14.0, 8.0]
             for i, p in enumerate(pts[:6]):
                 gl.glPushMatrix()
                 gl.glTranslatef(p[0], p[1], p[2])
-                gl.glColor3f(1.0, 0.68, 0.24) # Glowing amber
+                gl.glColor3f(0.831, 0.686, 0.216) # Glowing Golden Taupe Gold
                 r_sphere = sphere_radii[i] if i < len(sphere_radii) else 10.0
                 gluSphere(self.quadric, r_sphere, 20, 20)
                 gl.glPopMatrix()
@@ -474,7 +474,7 @@ class GLRobotViewport(QOpenGLWidget):
             for p in pts:
                 gl.glPushMatrix()
                 gl.glTranslatef(p[0], p[1], p[2])
-                gl.glColor3f(1.0, 0.68, 0.24)
+                gl.glColor3f(0.831, 0.686, 0.216)
                 gluSphere(self.quadric, 14.0, 16, 16)
                 gl.glPopMatrix()
 
@@ -485,14 +485,14 @@ class GLRobotViewport(QOpenGLWidget):
             gl.glMultMatrixf(np.ascontiguousarray(T05.T, dtype=np.float32))
 
             # Base de garra (Palma orientada en espacio local de T05)
-            gl.glColor3f(0.20, 0.17, 0.16)
+            gl.glColor3f(0.18, 0.16, 0.14)
             gl.glPushMatrix()
             gl.glTranslatef(-6.0, 0.0, 0.0)
             self._draw_box(16.0, 36.0, 16.0)
             gl.glPopMatrix()
 
-            # Dedos de la garra (Naranja Neón Aesthetic #FF7A00)
-            gl.glColor3f(1.0, 0.48, 0.0)
+            # Dedos de la garra (Caramel Ochre Aesthetic #CE8946)
+            gl.glColor3f(0.808, 0.537, 0.275)
             gap = 6.0 + (self.gripper_opening * 28.0) # gap dinámico según apertura calibrada
             # Dedo Izquierdo (+Y)
             gl.glPushMatrix()
@@ -511,9 +511,9 @@ class GLRobotViewport(QOpenGLWidget):
             p_ee = pts[-1]
             gl.glPushMatrix()
             gl.glTranslatef(p_ee[0], p_ee[1], p_ee[2])
-            gl.glColor3f(0.20, 0.17, 0.16)
+            gl.glColor3f(0.18, 0.16, 0.14)
             self._draw_box(16.0, 36.0, 16.0)
-            gl.glColor3f(1.0, 0.48, 0.0)
+            gl.glColor3f(0.808, 0.537, 0.275)
             gap = 6.0 + (self.gripper_opening * 28.0)
             gl.glPushMatrix(); gl.glTranslatef(12.0, gap / 2.0 + 3.0, 0.0); self._draw_box(26.0, 6.0, 12.0); gl.glPopMatrix()
             gl.glPushMatrix(); gl.glTranslatef(12.0, -gap / 2.0 - 3.0, 0.0); self._draw_box(26.0, 6.0, 12.0); gl.glPopMatrix()
@@ -556,7 +556,7 @@ class GLRobotViewport(QOpenGLWidget):
             r = obs.get('radius', 30.0)
             gl.glPushMatrix()
             gl.glTranslatef(c[0], c[1], c[2])
-            gl.glColor4f(0.969, 0.463, 0.557, 0.6) # Rojo Tokio translúcido
+            gl.glColor4f(0.969, 0.463, 0.557, 0.6) # Rojo translúcido
             gluSphere(self.quadric, r, 20, 20)
             gl.glPopMatrix()
 
@@ -565,7 +565,7 @@ class GLRobotViewport(QOpenGLWidget):
             tx, ty, tz = self.vision_target
             gl.glPushMatrix()
             gl.glTranslatef(tx, ty, tz)
-            gl.glColor3f(1.0, 0.620, 0.392) # Naranja brillante
+            gl.glColor3f(0.831, 0.686, 0.216) # Dorado brillante
             gluSphere(self.quadric, 15.0, 16, 16)
             gl.glPopMatrix()
 

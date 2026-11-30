@@ -1,0 +1,110 @@
+{
+  "camera_source": 0,
+  "requested_size_px": [
+    1280,
+    720
+  ],
+  "scene": {
+    "schema": "agv-vision-scene/1",
+    "dictionary": "DICT_6X6_250",
+    "reference_markers": [
+      {
+        "id": 0,
+        "center_xy_mm": [
+          245.0,
+          230.0
+        ],
+        "length_mm": 50.0,
+        "yaw_deg": -90.0
+      },
+      {
+        "id": 1,
+        "center_xy_mm": [
+          245.0,
+          -240.0
+        ],
+        "length_mm": 50.0,
+        "yaw_deg": -90.0
+      },
+      {
+        "id": 2,
+        "center_xy_mm": [
+          -245.0,
+          -240.0
+        ],
+        "length_mm": 50.0,
+        "yaw_deg": -90.0
+      },
+      {
+        "id": 3,
+        "center_xy_mm": [
+          -245.0,
+          230.0
+        ],
+        "length_mm": 50.0,
+        "yaw_deg": -90.0
+      },
+      {
+        "id": 4,
+        "center_xy_mm": [
+          0.0,
+          0.0
+        ],
+        "length_mm": 50.0,
+        "yaw_deg": -90.0
+      }
+    ],
+    "validation_marker_id": 4,
+    "base_marker": {
+      "id": 6,
+      "length_mm": null,
+      "height_above_reference_mm": null,
+      "pose_in_arm_base": {
+        "xyz_mm": null,
+        "yaw_deg": null
+      }
+    },
+    "target_marker": {
+      "id": 11,
+      "length_mm": 22.0,
+      "height_above_reference_mm": 60.0,
+      "grasp_offset_marker_mm": [
+        0.0,
+        0.0,
+        -20.0
+      ]
+    },
+    "quality": {
+      "max_reference_rms_px": 2.0,
+      "max_validation_rms_px": 3.0,
+      "max_marker_shape_error_fraction": 0.1,
+      "stable_frames": 5,
+      "max_position_spread_mm": 3.0,
+      "max_base_yaw_spread_deg": 2.0,
+      "max_target_yaw_spread_deg": 2.0,
+      "max_frame_age_s": 0.5,
+      "max_stable_window_s": 1.0
+    },
+    "setup_notes": {
+      "origin": "Centro del marcador 4; Z=0 en la superficie impresa del marco",
+      "axes": "+X hacia la derecha y +Y hacia arriba de la foto anotada, vistos desde arriba; +Z fuera del tablero",
+      "measured_by_user": "Centros exteriores en rectángulo 490x470 mm; 4 a 245 mm de cada columna, 230 mm de la fila superior y 240 mm de la inferior; lados negros 50 mm",
+      "detected_layout": "Arriba izquierda=3, arriba derecha=0, abajo derecha=1, abajo izquierda=2; estos IDs se leyeron en la foto de referencia",
+      "dictionary_status": "6x6_250 es compatible con los cuatro códigos exteriores; la foto no distingue entre diccionarios 6x6 que comparten esos códigos",
+      "yaw_status": "-90 grados corresponde al cuarto de vuelta observado en los impresos. Es una orientación nominal; comprobar alineación real en el video calibrado",
+      "center_marker_status": "En la foto actualizada se detectaron automáticamente los cinco IDs 0,1,2,3,4 con DICT_6X6_250 y refinamiento subpíxel estándar; el central 4 ya tiene detección completa",
+      "camera_status": "Las fotos se usaron para comprobar IDs, disposición y orientación nominal; no se usaron para estimar intrínsecos ni calibrar el video real de Camo",
+      "target_marker_status": "En la foto de la pieza se detectó ID 11 con DICT_6X6_250, junto a los cinco marcadores del marco. Se configura ese ID real; el perfil general conserva su ID 5 predeterminado",
+      "target_measurements": "Lado negro aproximado 22 mm, confirmado sin margen blanco. Altura de cara impresa 60 mm y altura deseada de punta de garra 40 mm sobre cartulina, informadas por el usuario",
+      "grasp_xy_status": "Se supone agarre alineado verticalmente con el centro del marcador: offsets X/Y=0. Si el marcador o el agarre quedan descentrados, medir y corregir esos dos offsets",
+      "pending": "Calibración del video real de Camo; tamaño, altura y offset de montaje del marcador 6 cuando la base del robot esté disponible"
+    }
+  },
+  "schema": "agv-vision-photo/1",
+  "captured_at_utc": "2026-11-30T12:12:21.079754+00:00",
+  "image_size_px": [
+    1280,
+    720
+  ],
+  "original_pixels": true
+}

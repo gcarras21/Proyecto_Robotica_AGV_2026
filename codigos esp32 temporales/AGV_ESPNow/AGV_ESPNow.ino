@@ -55,10 +55,11 @@ const int PIN_RR_IN2 = 22;
 const int PIN_ENC_RR = 35;
 
 // Banderas rápidas por si alguna rueda/strafe queda invertida por montaje
+// Ruedas derechas (FR y RR) invertidas para compensar el montaje simétrico (espejo 180°)
 #define INV_FL false
-#define INV_FR false
+#define INV_FR true
 #define INV_RL false
-#define INV_RR false
+#define INV_RR true
 #define MECANUM_INVERT_STRAFE false
 
 // ==============================================================================
@@ -67,7 +68,7 @@ const int PIN_ENC_RR = 35;
 const int   PULSOS_POR_VUELTA = 20;     // 20 ranuras del disco encoder
 const int   PWM_FREQ_HZ       = 20000;  // 20 kHz silencioso
 const int   PWM_RES_BITS      = 8;      // 0..255
-const int   PWM_MIN_MOVE      = 70;     // Vence fricción estática al moverse (>0)
+const int   PWM_MIN_MOVE      = 55;     // Vence fricción estática suavemente (arranque progresivo)
 const int   PWM_MAX_DRIVE     = 255;
 const int   PWM_TRIM_LIMIT    = 45;     // Límite seguro de corrección por encoder
 const float KP_SYNC           = 1.6f;   // Ganancia heredada de prueba de sincronización
@@ -214,7 +215,7 @@ void setHolonomicTargets(float vxPct, float vyPct, float wPct) {
   }
 
   for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-    if (fabsf(raw[i]) < 5.0f) {
+    if (fabsf(raw[i]) < 3.0f) {
       raw[i] = 0.0f;
     }
     // Reiniciar trim si la rueda frena o cambia de signo para evitar rebotes
@@ -241,8 +242,8 @@ void setHolonomicTargets(float vxPct, float vyPct, float wPct) {
 
 int basePwmForTarget(float pct) {
   float mag = fabsf(pct);
-  if (mag < 5.0f) return 0;
-  float scaled = PWM_MIN_MOVE + ((mag - 5.0f) / 95.0f) * (PWM_MAX_DRIVE - PWM_MIN_MOVE);
+  if (mag < 3.0f) return 0;
+  float scaled = PWM_MIN_MOVE + ((mag - 3.0f) / 97.0f) * (PWM_MAX_DRIVE - PWM_MIN_MOVE);
   return constrain((int)roundf(scaled), PWM_MIN_MOVE, PWM_MAX_DRIVE);
 }
 
@@ -252,7 +253,7 @@ void updateWheelsAndEncoders() {
   // Watchdog de seguridad si se deja de recibir AGV:D mientras avanzaba
   bool anyActive = false;
   for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-    if (fabsf(targetPct[i]) >= 5.0f) {
+    if (fabsf(targetPct[i]) >= 3.0f) {
       anyActive = true;
       break;
     }
@@ -308,7 +309,7 @@ void updateWheelsAndEncoders() {
   // Aplicar feedforward + compensación proporcional para conservar trayectoria recta 360°
   for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
     float pct = targetPct[i];
-    if (fabsf(pct) < 5.0f) {
+    if (fabsf(pct) < 3.0f) {
       trimPwm[i] = 0;
       setWheelSigned(i, 0);
       continue;

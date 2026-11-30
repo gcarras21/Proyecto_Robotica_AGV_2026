@@ -78,7 +78,7 @@ class GamepadWorker(QThread):
 
         triggers, thumbs1, buttons1 = self._read_slot(self.agv_slot)
         _, thumbs2, buttons2 = self._read_slot(self.arm_slot)
-        lt, rt = (self._deadzone(v, 0.08) for v in triggers)
+        lt, rt = (self._deadzone(v, 0.05) for v in triggers)
         steer = self._deadzone(thumbs1[0][0])
         m1_rx, m1_ry = (self._deadzone(v) for v in thumbs1[1])
         (lx, ly), (rx, ry) = thumbs2
@@ -100,10 +100,20 @@ class GamepadWorker(QThread):
         if not self.inputs_enabled or self._needs_neutral:
             self._stop_agv()
         else:
-            # Se emite también cero al soltar gatillos/sticks o desconectar el AGV.
+            # Control estilo juego de carreras (Forza/GT):
+            # R2 (rt): Acelerar hacia adelante proporcional.
+            # L2 (lt): Reversa hacia atrás proporcional.
+            # Stick Izq X: Volante / Giro sobre eje.
             vx_trig = (rt - lt) * 260.0
             w_cmd = -steer * 2.2
-            vx_omni = max(-260.0, min(260.0, vx_trig + m1_ry * 260.0))
+
+            # Si los gatillos están activos, mandan sobre el avance longitudinal
+            if abs(rt - lt) > 0.04:
+                vx_omni = vx_trig
+            else:
+                vx_omni = m1_ry * 260.0
+
+            # Stick Der X: Desplazamiento lateral Mecanum puro (strafe)
             vy_omni = -m1_rx * 260.0
             self.agv_drive_cmd.emit(vx_trig, w_cmd, rt, lt, steer)
             self.agv_omni_cmd.emit(vx_omni, vy_omni, w_cmd)

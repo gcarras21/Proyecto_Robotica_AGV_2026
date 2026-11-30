@@ -79,17 +79,8 @@ bool baseHomeCalibrated   = false;
 // ==========================================
 // BUSES I2C DUAL Y VARIABLES AS5600
 // ==========================================
-TwoWire &I2C_Base   = Wire;  // Bus I2C #0 nativo (Wire) para Base en GPIO 21/22
-TwoWire &I2C_Hombro = Wire1; // Bus I2C #1 nativo (Wire1) para Hombro en GPIO 25/26
-
-// Diagnóstico detallado I2C
-uint8_t baseLastI2cErr      = 0;
-uint8_t baseLastStatusReg   = 0;
-uint8_t baseLastAgcReg      = 0;
-
-uint8_t hombroLastI2cErr    = 0;
-uint8_t hombroLastStatusReg = 0;
-uint8_t hombroLastAgcReg    = 0;
+TwoWire I2C_Base   = TwoWire(0); // Bus I2C #0 (Wire) para Base en GPIO 21/22
+TwoWire I2C_Hombro = TwoWire(1); // Bus I2C #1 (Wire1) para Hombro en GPIO 25/26
 
 // --- HOMBRO ---
 float hombroRawDeg        = 0.0f;
@@ -281,57 +272,36 @@ void configureAS5600SiliconFilter(TwoWire &wirePort) {
   wirePort.endTransmission();
 }
 
-uint8_t readAS5600(TwoWire &wirePort, float &angleDeg, uint8_t &magStatus, uint8_t &i2cErr, uint8_t &rawStatus, uint8_t &agcVal) {
+uint8_t readAS5600(TwoWire &wirePort, float &angleDeg, uint8_t &magStatus) {
   magStatus = 0;
-  i2cErr = 0;
-  rawStatus = 0;
-  agcVal = 0;
-
-  // 1. Leer estado del imán (Registro 0x0B) con repeated start y fallback a STOP
+  // 1. Leer estado del imán (Registro 0x0B) con transacción I2C estándar estable
   wirePort.beginTransmission(0x36);
   wirePort.write(0x0B);
-  i2cErr = wirePort.endTransmission(false);
-  if (i2cErr != 0) {
-    wirePort.beginTransmission(0x36);
-    wirePort.write(0x0B);
-    i2cErr = wirePort.endTransmission(true);
-    if (i2cErr != 0) {
-      return 0; // Error de bus I2C (cables, pin o chip sordo)
-    }
-  }
-
-  if (wirePort.requestFrom((uint8_t)0x36, (uint8_t)1) >= 1) {
-    rawStatus = wirePort.read();
-    bool md = (rawStatus & 0x20) != 0; // Magnet Detected
-    bool ml = (rawStatus & 0x10) != 0; // Magnet Low
-    bool mh = (rawStatus & 0x08) != 0; // Magnet High
-
-    if (!md)      magStatus = 0;
-    else if (ml)  magStatus = 2; // Débil
-    else if (mh)  magStatus = 3; // Fuerte
-    else          magStatus = 1; // Óptimo (OK)
-  } else {
-    i2cErr = 4;
+  if (wirePort.endTransmission() != 0) {
     return 0;
   }
 
-  // 2. Leer Registro AGC (0x1A: Ganancia automática de campo 0..255)
-  wirePort.beginTransmission(0x36);
-  wirePort.write(0x1A);
-  if (wirePort.endTransmission(false) == 0 && wirePort.requestFrom((uint8_t)0x36, (uint8_t)1) >= 1) {
-    agcVal = wirePort.read();
+  wirePort.requestFrom((uint8_t)0x36, (uint8_t)1);
+  if (wirePort.available() < 1) {
+    return 0;
   }
+  uint8_t stat = wirePort.read();
+  bool md = (stat & 0x20) != 0; // Magnet Detected
+  bool ml = (stat & 0x10) != 0; // Magnet Low
+  bool mh = (stat & 0x08) != 0; // Magnet High
 
-  // 3. Leer Ángulo Crudo (Registros 0x0C y 0x0D - RAW ANGLE nativo 12 bits)
+  if (!md)      magStatus = 0;
+  else if (ml)  magStatus = 2; // Débil
+  else if (mh)  magStatus = 3; // Fuerte
+  else          magStatus = 1; // Óptimo (OK)
+
+  // 2. Leer Ángulo Filtrado en Silicio (Registros 0x0E y 0x0F - Slow Filter 16x + Histéresis 3 LSB)
   wirePort.beginTransmission(0x36);
-  wirePort.write(0x0C);
-  if (wirePort.endTransmission(false) != 0) {
-    wirePort.beginTransmission(0x36);
-    wirePort.write(0x0C);
-    if (wirePort.endTransmission(true) != 0) return 0;
-  }
+  wirePort.write(0x0E);
+  if (wirePort.endTransmission() != 0) return 0;
 
-  if (wirePort.requestFrom((uint8_t)0x36, (uint8_t)2) >= 2) {
+  wirePort.requestFrom((uint8_t)0x36, (uint8_t)2);
+  if (wirePort.available() >= 2) {
     uint16_t msb = wirePort.read();
     uint16_t lsb = wirePort.read();
     uint16_t raw = ((msb & 0x0F) << 8) | lsb;
@@ -344,19 +314,12 @@ uint8_t readAS5600(TwoWire &wirePort, float &angleDeg, uint8_t &magStatus, uint8
 void updateBaseSensor() {
   float raw = 0.0f;
   uint8_t magnet = 0;
-  uint8_t i2cErr = 0;
-  uint8_t stat = 0;
-  uint8_t agc = 0;
-  const bool linkOK = readAS5600(I2C_Base, raw, magnet, i2cErr, stat, agc) != 0;
-  baseLastI2cErr = i2cErr;
-  baseLastStatusReg = stat;
-  baseLastAgcReg = agc;
-
+  const bool linkOK = readAS5600(I2C_Base, raw, magnet) != 0;
   if (linkOK) {
     baseMagStatus = magnet;
-    baseRawDeg = raw;
-  } else {
-    baseMagStatus = 0;
+    if (magnet > 0) {
+      baseRawDeg = raw;
+    }
   }
 
   const bool accepted = baseFeedback.sample(raw, linkOK, magnet, millis(), baseInMotion || !steppersEnabled);
@@ -377,19 +340,12 @@ void updateBaseSensor() {
 void updateHombroSensor() {
   float raw = 0.0f;
   uint8_t magnet = 0;
-  uint8_t i2cErr = 0;
-  uint8_t stat = 0;
-  uint8_t agc = 0;
-  const bool linkOK = readAS5600(I2C_Hombro, raw, magnet, i2cErr, stat, agc) != 0;
-  hombroLastI2cErr = i2cErr;
-  hombroLastStatusReg = stat;
-  hombroLastAgcReg = agc;
-
+  const bool linkOK = readAS5600(I2C_Hombro, raw, magnet) != 0;
   if (linkOK) {
     hombroMagStatus = magnet;
-    hombroRawDeg = raw;
-  } else {
-    hombroMagStatus = 0;
+    if (magnet > 0) {
+      hombroRawDeg = raw;
+    }
   }
 
   const bool accepted = hombroFeedback.sample(raw, linkOK, magnet, millis(), hombroInMotion || !steppersEnabled);
@@ -411,65 +367,6 @@ void pollEncoders() {
     updateBaseSensor();
     updateHombroSensor();
   }
-}
-
-void printI2CDiagnostics() {
-  updateBaseSensor();
-  updateHombroSensor();
-
-  Serial.println("\n================ DIAGNOSTICO I2C AS5600 ================");
-
-  // --- BASE ---
-  Serial.print("[BASE] I2C Wire (SDA="); Serial.print(PIN_SDA_ENC_BASE);
-  Serial.print(", SCL="); Serial.print(PIN_SCL_ENC_BASE); Serial.println("):");
-
-  I2C_Base.beginTransmission(0x36);
-  uint8_t scanBaseErr = I2C_Base.endTransmission();
-  if (scanBaseErr == 0) {
-    Serial.println("  -> [I2C COMUNICA OK] Chip AS5600 respondio ACK en direccion 0x36.");
-    Serial.print("  -> Registro STATUS (0x0B): 0x"); Serial.print(baseLastStatusReg, HEX);
-    bool md = (baseLastStatusReg & 0x20) != 0;
-    bool ml = (baseLastStatusReg & 0x10) != 0;
-    bool mh = (baseLastStatusReg & 0x08) != 0;
-    Serial.print(" (MD="); Serial.print(md ? "1" : "0");
-    Serial.print(", ML="); Serial.print(ml ? "1" : "0");
-    Serial.print(", MH="); Serial.print(mh ? "1" : "0"); Serial.println(")");
-
-    Serial.print("  -> Registro AGC (0x1A): "); Serial.print(baseLastAgcReg);
-    Serial.println(" / 255");
-    Serial.print("  -> Angulo RAW leido: "); Serial.print(baseRawDeg, 2); Serial.println(" deg");
-
-    if (md) {
-      Serial.println("  -> ESTADO: IMAN DETECTADO CORRECTAMENTE.");
-    } else {
-      Serial.println("  -> ATENCION: El chip responde por I2C pero MD=0 (No detecta campo magnetico).");
-      if (baseLastAgcReg >= 250) {
-        Serial.println("     Motivo: AGC=255 indica campo nulo. Si el iman esta cerca, revisa orientacion/caras o si el iman es axial.");
-      }
-    }
-  } else {
-    Serial.print("  -> [FALLO I2C] Codigo error endTransmission: "); Serial.print(scanBaseErr);
-    if (scanBaseErr == 2) Serial.println(" (NACK address: Ningun chip respondio en 0x36)");
-    else if (scanBaseErr == 5) Serial.println(" (Timeout en bus I2C)");
-    else Serial.println(" (Error de bus)");
-    Serial.println("     Motivo: Cables SDA/SCL invertidos, cable roto, GND no compartido o falta pull-up.");
-  }
-
-  // --- HOMBRO ---
-  Serial.print("[HOMBRO] I2C Wire1 (SDA="); Serial.print(PIN_SDA_ENC_HOMBRO);
-  Serial.print(", SCL="); Serial.print(PIN_SCL_ENC_HOMBRO); Serial.println("):");
-
-  I2C_Hombro.beginTransmission(0x36);
-  uint8_t scanHombroErr = I2C_Hombro.endTransmission();
-  if (scanHombroErr == 0) {
-    Serial.println("  -> [I2C COMUNICA OK] Chip AS5600 respondio ACK en 0x36.");
-    Serial.print("  -> STATUS=0x"); Serial.print(hombroLastStatusReg, HEX);
-    Serial.print(" | AGC="); Serial.print(hombroLastAgcReg);
-    Serial.print(" | RAW="); Serial.print(hombroRawDeg, 2); Serial.println(" deg");
-  } else {
-    Serial.print("  -> [FALLO I2C] Error: "); Serial.println(scanHombroErr);
-  }
-  Serial.println("========================================================\n");
 }
 
 void pollHombroSensor() {
@@ -957,8 +854,9 @@ void processCommand(String &cmd) {
   }
 
   // 2. Diagnóstico del Sensor AS5600 (Hombro y Base)
-  if (cmd == "ENC" || cmd == "STATUS" || cmd == "SCAN" || cmd == "I2C_SCAN") {
-    printI2CDiagnostics();
+  if (cmd == "ENC" || cmd == "STATUS") {
+    updateBaseSensor();
+    updateHombroSensor();
     const char *magLabelH = "SIN IMAN";
     if (hombroMagStatus == 1) magLabelH = "OK";
     else if (hombroMagStatus == 2) magLabelH = "DEBIL";
@@ -1259,16 +1157,14 @@ void setup() {
   digitalWrite(PIN_STEP_HOMBRO, LOW);
   setSteppersEnabled(false);
 
-  // 2. Inicializar buses I2C duales a 100 kHz (Estándar oficial de máxima compatibilidad y margen de ruido)
-  pinMode(PIN_SDA_ENC_BASE, INPUT_PULLUP);
-  pinMode(PIN_SCL_ENC_BASE, INPUT_PULLUP);
-  I2C_Base.begin(PIN_SDA_ENC_BASE, PIN_SCL_ENC_BASE, 100000);
+  // 2. Inicializar buses I2C duales a 200 kHz para mejor margen eléctrico
+  // Bus I2C 0 (Wire): Base (GPIO 21 SDA, GPIO 22 SCL)
+  I2C_Base.begin(PIN_SDA_ENC_BASE, PIN_SCL_ENC_BASE, 200000);
   delay(50);
   configureAS5600SiliconFilter(I2C_Base);
 
-  pinMode(PIN_SDA_ENC_HOMBRO, INPUT_PULLUP);
-  pinMode(PIN_SCL_ENC_HOMBRO, INPUT_PULLUP);
-  I2C_Hombro.begin(PIN_SDA_ENC_HOMBRO, PIN_SCL_ENC_HOMBRO, 100000);
+  // Bus I2C 1 (Wire1): Hombro (GPIO 25 SDA, GPIO 26 SCL)
+  I2C_Hombro.begin(PIN_SDA_ENC_HOMBRO, PIN_SCL_ENC_HOMBRO, 200000);
   delay(50);
   configureAS5600SiliconFilter(I2C_Hombro);
 
@@ -1276,9 +1172,6 @@ void setup() {
   loadHomeOffsetFromNVS();
   stepperHombroOpenLoop.invert = dirInvertHombro;
   stepperBase.invert = dirInvertBase;
-
-  // Imprimir escaneo y diagnóstico I2C en consola
-  printI2CDiagnostics();
 
   // 5. Precalentamiento y cebado de filtros con 25 lecturas consecutivas (250 ms)
   // Garantiza que los ángulos medidos estén completamente asentados antes de retener

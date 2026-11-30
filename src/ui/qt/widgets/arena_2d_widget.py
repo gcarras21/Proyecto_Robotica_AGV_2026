@@ -66,7 +66,7 @@ class AGVArena2DWidget(QWidget):
         cx, cy = w / 2.0, h / 2.0
 
         # Fondo del widget
-        painter.fillRect(self.rect(), QColor("#12110F"))
+        painter.fillRect(self.rect(), QColor("#FBF4EE"))
 
         # Escala: Pista oficial 2000 mm x 2000 mm (margen de 2250 mm total)
         arena_size = 2000.0
@@ -90,14 +90,14 @@ class AGVArena2DWidget(QWidget):
 
         # 1. Base del piso de la pista (2000 x 2000 mm)
         arena_base = rect_to_poly(0, 0, 2000, 2000)
-        painter.setPen(QPen(QColor("#3E3930"), 2.0))
-        painter.setBrush(QColor("#1A1815"))
+        painter.setPen(QPen(QColor("#EBDCD0"), 2.0))
+        painter.setBrush(QColor("#F5EBE1"))
         painter.drawPolygon(arena_base)
 
-        # Cuadrícula cada 250 mm con líneas principales cada 500 mm (Tono Golden Taupe sutil)
+        # Cuadrícula cada 250 mm con líneas principales cada 500 mm
         for g in range(250, 2000, 250):
             is_major = (g % 500 == 0)
-            painter.setPen(QPen(QColor(189, 183, 107, 65 if is_major else 30), 1.2 if is_major else 0.8))
+            painter.setPen(QPen(QColor(199, 95, 65, 55 if is_major else 25), 1.2 if is_major else 0.8))
             x1, y1 = to_screen(g, 0); x2, y2 = to_screen(g, 2000)
             painter.drawLine(int(x1), int(y1), int(x2), int(y2))
             x1, y1 = to_screen(0, g); x2, y2 = to_screen(2000, g)
@@ -106,8 +106,8 @@ class AGVArena2DWidget(QWidget):
         # 2. Zonas oficiales de la misión
         # Zona de Despliegue (Verde): [100..400] x [100..400]
         poly_deploy = rect_to_poly(100, 100, 400, 400)
-        painter.setPen(QPen(QColor("#16A34A"), 2.0))
-        painter.setBrush(QColor(34, 197, 94, 70))
+        painter.setPen(QPen(QColor("#2EAE4E"), 2.0))
+        painter.setBrush(QColor(46, 174, 78, 60))
         painter.drawPolygon(poly_deploy)
 
         # Recuadro blanco de calibración 260x260 mm [120..380] x [120..380]
@@ -116,15 +116,15 @@ class AGVArena2DWidget(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPolygon(poly_cal)
 
-        # Zona de Extracción Segura (Roja): [1600..1900] x [100..400]
+        # Zona de Extracción Segura (Roja Terracota): [1600..1900] x [100..400]
         poly_extract = rect_to_poly(1600, 100, 1900, 400)
-        painter.setPen(QPen(QColor("#DC2626"), 2.0))
-        painter.setBrush(QColor(239, 68, 68, 70))
+        painter.setPen(QPen(QColor("#C74B32"), 2.0))
+        painter.setBrush(QColor(199, 75, 50, 70))
         painter.drawPolygon(poly_extract)
 
-        # 3. Bloques de Mampostería (Azul Marino Anáhuac #1B2A4A / #2A406E con acento Golden Taupe)
-        painter.setPen(QPen(QColor("#D4AF37"), 1.5))
-        painter.setBrush(QColor("#1D2533"))
+        # 3. Bloques de Mampostería (Slate Blue #5D7B93 con marco Terracota)
+        painter.setPen(QPen(QColor("#C75F41"), 1.5))
+        painter.setBrush(QColor("#5D7B93"))
 
         # B1: Divisor Central [550..1050, 450..1150] (500x700 mm)
         poly_b1 = rect_to_poly(550, 450, 1050, 1150)
@@ -140,8 +140,8 @@ class AGVArena2DWidget(QWidget):
 
         # 4. GATE-1: Pórtico de altura Z=310 mm en [0..550, 1030..1070]
         poly_gate = rect_to_poly(0, 1030, 550, 1070)
-        painter.setPen(QPen(QColor("#D4AF37"), 2.2))
-        painter.setBrush(QColor(212, 175, 55, 140))
+        painter.setPen(QPen(QColor("#D7B465"), 2.2))
+        painter.setBrush(QColor(215, 180, 101, 150))
         painter.drawPolygon(poly_gate)
 
         # 5. Poses de la Víctima (Pedestales y Cápsula)
@@ -153,20 +153,20 @@ class AGVArena2DWidget(QWidget):
         for name, vx, vy, is_primary in victim_poses:
             # Pedestal 120x120 mm
             poly_plinth = rect_to_poly(vx - 60, vy - 60, vx + 60, vy + 60)
-            painter.setPen(QPen(QColor("#CE8946" if is_primary else "#64748B"), 1.5))
-            painter.setBrush(QColor(206, 137, 70, 90 if is_primary else 40))
+            painter.setPen(QPen(QColor("#C75F41" if is_primary else "#8E7569"), 1.5))
+            painter.setBrush(QColor(199, 95, 65, 80 if is_primary else 35))
             painter.drawPolygon(poly_plinth)
 
             # Cápsula circular Ø40 mm
             scx, scy = to_screen(vx, vy)
             cap_r = max(4.0, 20.0 * scale)
             painter.setPen(QPen(QColor("#FFFFFF"), 1.5))
-            painter.setBrush(QColor("#CE8946" if is_primary else "#94A3B8"))
+            painter.setBrush(QColor("#C75F41" if is_primary else "#8E7569"))
             painter.drawEllipse(QPointF(scx, scy), cap_r, cap_r)
 
             # Anillo de Standoff Visual 300 mm para Pose A
             if is_primary:
-                painter.setPen(QPen(QColor("#D4AF37"), 1.2, Qt.PenStyle.DashLine))
+                painter.setPen(QPen(QColor("#D7B465"), 1.2, Qt.PenStyle.DashLine))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 ring_r = 300.0 * scale
                 painter.drawEllipse(QPointF(scx, scy), ring_r, ring_r)
@@ -181,7 +181,7 @@ class AGVArena2DWidget(QWidget):
 
         # Etiquetas de obstáculos y pasillos
         painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        painter.setPen(QColor("#FDFBD4"))
+        painter.setPen(QColor("#FFFFFF"))
         b1_x, b1_y = to_screen(800, 800)
         painter.drawText(int(b1_x - 30), int(b1_y), "B1 (500x700)")
         b2_x, b2_y = to_screen(950, 1775)
@@ -189,20 +189,21 @@ class AGVArena2DWidget(QWidget):
         b3_x, b3_y = to_screen(1750, 800)
         painter.drawText(int(b3_x - 30), int(b3_y), "B3 (500x500)")
         g1_x, g1_y = to_screen(275, 1050)
+        painter.setPen(QColor("#3D2E28"))
         painter.drawText(int(g1_x - 45), int(g1_y - 8), "GATE-1 (Z=310)")
 
         # Indicadores de zonas
-        painter.setPen(QColor("#22C55E"))
+        painter.setPen(QColor("#2EAE4E"))
         d_x, d_y = to_screen(250, 250)
         painter.drawText(int(d_x - 22), int(d_y + 4), "DEPLOY")
 
-        painter.setPen(QColor("#EF4444"))
+        painter.setPen(QColor("#C74B32"))
         e_x, e_y = to_screen(1750, 250)
         painter.drawText(int(e_x - 26), int(e_y + 4), "EXTRACT")
 
         # 6. Rastro de la Trayectoria (Odometría en el piso)
         if len(self.trail) > 1:
-            painter.setPen(QPen(QColor("#BDB76B"), 2.2, Qt.PenStyle.DashLine))
+            painter.setPen(QPen(QColor("#C75F41"), 2.2, Qt.PenStyle.DashLine))
             for i in range(len(self.trail) - 1):
                 p_a = to_screen(*self.trail[i])
                 p_b = to_screen(*self.trail[i+1])
@@ -220,8 +221,8 @@ class AGVArena2DWidget(QWidget):
         ch_w = 180.0 * scale
 
         # Cuerpo del chasis (Centrado con frente apuntando hacia +X local)
-        painter.setPen(QPen(QColor("#D4AF37"), 2))
-        painter.setBrush(QBrush(QColor("#24211C")))
+        painter.setPen(QPen(QColor("#C75F41"), 2))
+        painter.setBrush(QBrush(QColor("#3D2E28")))
         painter.drawRoundedRect(int(-ch_l/2), int(-ch_w/2), int(ch_l), int(ch_w), 6, 6)
 
         # 4 Ruedas Mecanum
@@ -236,13 +237,13 @@ class AGVArena2DWidget(QWidget):
             (-ch_l/2 + 38*scale, -ch_w/2 - wh_w/2)  # RR
         ]
 
-        painter.setPen(QPen(QColor("#CE8946"), 1.2))
-        painter.setBrush(QBrush(QColor("#D4AF37")))
+        painter.setPen(QPen(QColor("#C75F41"), 1.2))
+        painter.setBrush(QBrush(QColor("#D7B465")))
         for ox, oy in wheel_offsets:
             painter.drawRoundedRect(int(ox - wh_r/2), int(oy), int(wh_r), int(wh_w), 2, 2)
 
         # Flecha Frontal de Avance (+X local)
-        painter.setPen(QPen(QColor("#CE8946"), 2.8))
+        painter.setPen(QPen(QColor("#C75F41"), 2.8))
         painter.drawLine(0, 0, int(ch_l/2 + 16*scale), 0)
         painter.drawLine(int(ch_l/2 + 16*scale), 0, int(ch_l/2 + 6*scale), -5)
         painter.drawLine(int(ch_l/2 + 16*scale), 0, int(ch_l/2 + 6*scale), 5)
@@ -250,21 +251,21 @@ class AGVArena2DWidget(QWidget):
         painter.restore()
 
         # 8. Overlay HUD con Telemetría Oficial
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(29, 27, 23, 230))
+        painter.setPen(QColor("#EBDCD0"))
+        painter.setBrush(QColor(255, 253, 251, 240))
         painter.drawRoundedRect(12, 12, 290, 100, 8, 8)
 
         painter.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        painter.setPen(QColor("#D4AF37"))
+        painter.setPen(QColor("#C75F41"))
         painter.drawText(22, 30, "IMEC4410 SAR TRACK (2.0 × 2.0 m)")
 
         painter.setFont(QFont("Segoe UI", 8))
-        painter.setPen(QColor("#FDFBD4"))
+        painter.setPen(QColor("#3D2E28"))
         painter.drawText(22, 50, f"Pose AGV: X={self.pose_x:.1f} mm | Y={self.pose_y:.1f} mm")
         painter.drawText(22, 68, f"Orientación: θ = {math.degrees(self.pose_theta):.1f}°")
 
         painter.setFont(QFont("Segoe UI", 8))
-        painter.setPen(QColor("#BDB76B"))
+        painter.setPen(QColor("#5D7B93"))
         painter.drawText(22, 88, f"Mecanum: FL={self.w_fl:.1f} FR={self.w_fr:.1f} RL={self.w_rl:.1f} RR={self.w_rr:.1f}")
 
         painter.end()

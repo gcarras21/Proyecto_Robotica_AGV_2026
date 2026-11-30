@@ -18,7 +18,7 @@ from src.ui.qt.main_window import IndustrialPendantWindow
 
 def main():
     print("==================================================================")
-    print("    ANTIGRAVITY TEACH PENDANT - GOLDEN TAUPE INDUSTRIAL (PyQt6)   ")
+    print("    ANTIGRAVITY TEACH PENDANT - TERRACOTA TECH (PyQt6)            ")
     print("    Sistema de Control: Base Móvil AGV + Brazo Robótico 5/6 DOF   ")
     print("    Aceleración Gráfica: GPU Nativa (OpenGL Shaders) @ 60 FPS      ")
     print("    Control Multihilo: QThread Gamepad Worker @ 60 Hz             ")

@@ -4,7 +4,7 @@ Percepción e integración de recogida para Balterris, Gabriel y Mich.
 La percepción, patrones y calibraciones viven en `src/vision/`; su integración autorizada
 con interfaz, mandos y secuencia está en `src/ui/qt/` y `src/controllers/`.
 La cámara queda fija mirando desde arriba. La plantilla general usa `DICT_4X4_50`;
-el [tablero real de 45.5×47.7 cm](profiles/README.md) usa `DICT_6X6_250` y pieza ID 11.
+el [tablero real de 45.5×47.7 cm](profiles/README.md) usa `DICT_6X6_250`, pieza ID 11 y base ID 12.
 
 | IDs predeterminados | Función |
 | --- | --- |
@@ -14,7 +14,9 @@ el [tablero real de 45.5×47.7 cm](profiles/README.md) usa `DICT_6X6_250` y piez
 | 6 | Referencia fija del montaje del brazo sobre el carrito |
 
 Los IDs y el diccionario se pueden cambiar en la escena. Se requieren siete IDs distintos.
-El marcador 6 va rígido y horizontal en la **plataforma fija del brazo**, visible desde arriba.
+El perfil real usa **ID 12** para la base, comprobado en el video de Camo; el 6 de
+la tabla pertenece a la plantilla general. El marcador de base va rígido y horizontal
+en la **plataforma fija del brazo**, visible desde arriba.
 No debe girar con el motor B ni estar en la muñeca/TCP: debe conservar su transformación
 respecto al origen donde se monta el brazo, aunque se muevan sus articulaciones.
 
@@ -58,7 +60,7 @@ al cerrar, o con **Guardar configuración de esta computadora**, en
 conserva su índice de cámara; abrir la interfaz nunca enciende la cámara automáticamente.
 Se muestra tanto la resolución solicitada como la que llega realmente al visor.
 
-En **Configuración avanzada → Montaje de base · ID 6**, introducir el lado negro,
+En **Configuración avanzada → Montaje de base · ID 12**, introducir el lado negro,
 altura sobre el tablero y X/Y/Z/giro respecto al origen físico del brazo. El marcador
 debe permanecer en un soporte fijo respecto al montaje, aunque gire B. Los campos
 vacíos significan pendientes; un cero solo se guarda cuando se escribe explícitamente.
@@ -147,7 +149,7 @@ Con lente calibrada, misma resolución y las cinco referencias validadas, añade
   de agarre respecto a su origen físico, diferenciadas de las del marcador.
 
 Permite mostrar la pieza aunque falten medidas del brazo. Si no se conoce el lado
-negro o la altura del marcador 6, indica **faltan medidas** y deja esas distancias
+negro o la altura del marcador de base, indica **faltan medidas** y deja esas distancias
 pendientes. No supone que el marcador de la base esté en el suelo ni que su centro
 coincida con el origen del brazo. Si falta calibración o no valida el marco, no
 presenta coordenadas de cámara en mm como si fueran mediciones correctas.
@@ -243,7 +245,7 @@ Los valores son mm y los ángulos son grados. Se mide todo respecto a ese mismo 
 | Referencias `yaw_deg` | Giro impreso en el plano. A 0°, derecha del patrón = +X y arriba = +Y. Giro positivo antihorario visto desde arriba. |
 | Base y pieza `length_mm` | Sus lados negros exteriores reales. |
 | Base y pieza `height_above_reference_mm` | Altura del plano impreso de cada marcador sobre Z=0, no altura de su centro en píxeles. |
-| Base `pose_in_arm_base.xyz_mm` | Vector del origen fijo del modelo del brazo al centro del marcador 6, expresado en ejes del montaje del brazo. |
+| Base `pose_in_arm_base.xyz_mm` | Vector del origen fijo del modelo del brazo al centro del marcador de base (ID 12 en el perfil real), expresado en ejes del montaje del brazo. |
 | Base `pose_in_arm_base.yaw_deg` | Giro del +X impreso del marcador respecto al +X del montaje del brazo cuando B=0°. |
 | Pieza `grasp_offset_marker_mm` | Vector desde el centro impreso del 5 hasta el punto que se quiere agarrar, en ejes del marcador. +Z sale hacia arriba. |
 
@@ -308,7 +310,7 @@ distinto del antiguo `VisionTracker.process_frame`; no se pueden intercambiar si
    del quinto marcador sin incluirlo en el ajuste.
 3. Desdistorsionar los rayos de las esquinas del 5 y 6 e intersectarlos con sus planos
    de altura medida. Verificar tamaño y forma para detectar inconsistencias grandes.
-4. Obtener posición y yaw del montaje del brazo a partir del 6 y su offset conocido.
+4. Obtener posición y yaw del montaje del brazo a partir del marcador de base y su offset conocido.
 5. Aplicar el offset de agarre del 5 y transformar el resultado al montaje del brazo:
    `p_brazo = R_mundo_brazo.T @ (p_agarre_mundo - origen_brazo_mundo)`.
 

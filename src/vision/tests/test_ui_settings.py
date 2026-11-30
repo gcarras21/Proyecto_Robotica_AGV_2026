@@ -48,7 +48,7 @@ def test_complete_base_supports_explicit_zero_and_partial_mount_roundtrip(tmp_pa
     fields = {'length_mm': '30', 'height_mm': '80', 'x_mm': '0', 'y_mm': '-12.5', 'z_mm': '20', 'yaw_deg': '0'}
     path = tmp_path / 'scene.json'
     scene = save_base_measurements(PROFILE, path, fields)
-    assert scene.base['id'] == 6 and not scene.missing_geometry()
+    assert scene.base['id'] == SceneConfig.load(PROFILE).base['id'] and not scene.missing_geometry()
     assert scene.base['pose_in_arm_base'] == {'xyz_mm': [0, -12.5, 20], 'yaw_deg': 0}
     fields['z_mm'] = ''
     partial = save_base_measurements(path, path, fields)

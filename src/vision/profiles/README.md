@@ -130,7 +130,7 @@ Se configura `grasp_offset_marker_mm=[0,0,-20]`, suponiendo que la punta debe
 quedar debajo del centro del marcador. Si el marcador está fuera del centro del
 agarre deseado, medir los offsets X/Y y corregirlos. No inferirlos de una foto sin escala.
 El objetivo Z=40 mm pertenece al marco del tablero; después se transforma al origen
-del brazo mediante la posición y orientación medidas del marcador 6.
+del brazo mediante la posición y orientación medidas del marcador 12.
 
 El tamaño 22 mm es nominal por ser una medida aproximada. Revisarlo con regla o
 calibre antes de la validación física. La foto se usó para leer códigos y ver el
@@ -141,8 +141,16 @@ coordenadas siguen sirviendo. Se recalcula la pose respecto a la cámara en cada
 Debe quedar plano; doblarlo o despegar/reubicar sus marcadores cambia la geometría.
 
 El robot no necesita una posición fija respecto al tablero: el ArUco 6 localiza su
-montaje. Sí se necesita el offset **fijo del 6 respecto al origen del brazo**, además
+montaje. Sí se necesita el offset **fijo del 12 respecto al origen del brazo**, además
 de las alturas de los marcadores y del offset del marcador de la pieza al punto de agarre.
+
+## Base actual: marcador ID 12
+
+El usuario confirmó **ID 12**, leído también en la vista previa de Camo con
+`DICT_6X6_250`. Sustituye al 6 que se había reservado antes; la plantilla genérica
+conserva su ID 6. El perfil real mantiene en `null` el lado negro, la altura sobre
+el tablero y la posición/orientación respecto al origen físico del brazo. La interfaz
+puede indicar **detectada · medidas pendientes** sin inventar esas distancias.
 
 ## Calibrar la lente sin imprimir otro patrón
 

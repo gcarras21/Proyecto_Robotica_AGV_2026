@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Balterris | Sincronizar vision con firmware GPIO4, sensores I2C y nueva calibracion Home; verificar compatibilidad | `src/vision/README.md`, `src/vision/profiles/README.md` | 2026-11-30 |
 | Gabriel | Ajuste I2C AS5600 y pin Gripper a GPIO4 | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-30 |
 | Balterris | Verificar calibracion provisional Camo, montaje y colocacion inicial del rescate | `src/vision/profiles/camera_camo_1280x720_provisional.json`, `src/vision/profiles/tablero_455x477_prueba_provisional.json`, `src/vision/profiles/README.md`, `src/vision/local/camera.json`, `src/vision/local/ui_settings.json`, `src/vision/tests/test_aruco_calibration.py` | 2026-11-30 |
 | Balterris | Definir montaje ID12 con XYZ 90,0,-106 mm y altura de hombro aproximada 230 mm | `src/vision/profiles/tablero_490x470_6x6.json`, `src/vision/profiles/README.md`, `tests/test_vision_integration.py`, `src/vision/.gitignore` | 2026-11-30 |

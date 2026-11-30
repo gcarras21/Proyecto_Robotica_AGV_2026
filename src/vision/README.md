@@ -47,6 +47,36 @@ Su homografía y correcciones empíricas pertenecen a otro montaje y no calibran
 `camera.py` conserva `start/stop/read/get_frame`, añade muestras con tiempo y secuencia,
 libera los intentos de apertura fallidos y elimina imágenes antiguas al cerrar o fallar la lectura.
 
+## Compatibilidad con el firmware y Home actualizados
+
+Se revisaron los cambios de `af018d5` (2026-11-30): garra en GPIO4, buses de los
+AS5600 a 100 kHz, lectura de sensores cada 10 ms y nuevos offsets de Home en
+`calibracion_brazo.json`. La telemetría `TEL:H` y `TEL:ARM` continúa cada 100 ms.
+
+Visión entrega ángulos de articulación a la ruta de control existente. El firmware
+resuelve el GPIO de la garra; los perfiles de cámara y tablero no contienen pines.
+La recogida utiliza la apertura/cierre configurados en `config.py` (actualmente
+35°/160°) y conserva la conversión de hombro, codo y pitch de la capa de hardware.
+La cadencia de telemetría sigue siendo compatible con la comprobación de lectura
+reciente del hombro. Estos cambios no requieren modificar las tolerancias de visión.
+
+Los offsets crudos de Home pertenecen a los sensores del brazo. No se copian a
+la posición del ArUco 12 ni a la matriz de cámara. La calibración de lente guardada
+sigue siendo aplicable con el mismo teléfono, lente, zoom, enfoque y salida 1280×720.
+
+Después de actualizar, abrir una ventana nueva del programa y cargar los dos
+[archivos provisionales de prueba](profiles/README.md#primera-prueba-con-la-calibración-provisional-aceptada).
+Antes de probar el rescate físico, comprobar que **B=0 sigue apuntando al frente
+del carrito** usado al medir el montaje ID12. Si el nuevo Home cambió esa dirección
+física, hay que medir de nuevo el giro del marcador respecto a ese frente y guardar
+el dato con el formulario local de montaje. No deducir un giro físico restando los
+offsets crudos del sensor ni modificar a ciegas el `yaw_deg=0` aproximado del perfil.
+
+La revisión verificó 150 casos de percepción, calibración, integración de recogida,
+mandos, conversión de articulaciones y telemetría con dispositivos simulados.
+También se comprobó una ruta completa a 290 mm del eje B con el perfil provisional.
+Estas comprobaciones no encienden la cámara ni envían órdenes al robot físico.
+
 ## Uso desde la interfaz naranja y teléfono por USB
 
 La vista principal contiene cámara, botones de operación, estado del marco/pieza/base
@@ -68,9 +98,11 @@ vacíos significan pendientes; un cero solo se guarda cuando se escribe explíci
 `src/vision/local/scene.json` y selecciona esa copia. Permite guardar medidas parciales
 y mantiene pendientes las restantes. El perfil compartido en Git no se sobrescribe.
 
-Las tarjetas distinguen IDs detectados de geometría validada. La lente actual aparece
-como **provisional · RMS 2.53 px**, y la base permanece pendiente hasta medirla.
-Estos cambios de presentación no modifican las asignaciones de los mandos ni la recogida.
+Las tarjetas distinguen IDs detectados de geometría validada. El ajuste de lente
+disponible es **provisional · RMS 2.53 px**. El perfil real ya incluye el montaje
+ID12: lado negro 22 mm, cara impresa a 64 mm, offset `[90,0,-106]` mm y giro
+aproximado 0°. Su precisión física y la alineación después de Home se comprueban
+en el montaje real. La guía del perfil explica cómo cargar la calibración provisional.
 
 1. Conectar el teléfono por USB con el mismo método/programa que exponía el video en la práctica.
    Tener el cable conectado no garantiza que aparezca una webcam: Windows debe recibir el video

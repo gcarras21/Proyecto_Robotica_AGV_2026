@@ -245,6 +245,16 @@ Para usar los archivos en la interfaz naranja:
    fotos para cargar este ajuste aproximado. El botón de recalibración conserva
    su criterio de ajuste habitual de 2 px; cargar estos JSON para esta prueba.
 
+La actualización de firmware `af018d5` mueve la garra a GPIO4 y cambia la lectura
+I2C y los offsets de Home. Los perfiles conservan sus medidas, calibración de
+cámara e IDs: el pin se resuelve en firmware y la recogida usa las órdenes de
+articulación habituales. Comprobar que el frente físico con **B=0** siga siendo
+el usado para medir el montaje del ID12. Si ahora apunta a otro lado, medir y
+actualizar el giro del montaje con el formulario local antes del rescate físico.
+No convertir automáticamente el cambio del offset crudo del sensor en un giro
+del marcador. Si B=0 conserva el mismo frente, este cambio de Home no requiere
+ajustar el giro del perfil de visión.
+
 En esta computadora también se guardaron una copia local de la calibración y
 las rutas seleccionadas en las preferencias locales. Al abrir una ventana nueva
 se pueden cargar estas preferencias; si una ventana anterior conserva otra

@@ -1,0 +1,204 @@
+# Visión con cámara fija y brazo sobre AGV
+
+Primera implementación independiente de percepción para Balterris, Gabriel y Mich.
+Todo el código, pruebas, plantillas y resultados de este trabajo viven en `src/vision/`.
+Se eligieron cámara fija mirando desde arriba y diccionario `DICT_4X4_50`.
+
+| IDs predeterminados | Función |
+| --- | --- |
+| 0–3 | Cuatro referencias medidas para localizar la cámara respecto al plano |
+| 4 | Quinta referencia medida para comprobar el resultado de manera independiente |
+| 5 | Pieza/víctima que puede cambiar de posición |
+| 6 | Referencia fija del montaje del brazo sobre el carrito |
+
+Los IDs y el diccionario se pueden cambiar en la escena. Se requieren siete IDs distintos.
+El marcador 6 va rígido y horizontal en la **plataforma fija del brazo**, visible desde arriba.
+No debe girar con el motor B ni estar en la muñeca/TCP: debe conservar su transformación
+respecto al origen donde se monta el brazo, aunque se muevan sus articulaciones.
+
+## Estado y alcance
+
+- Detecta los siete ArUco y calcula la posición de agarre en mm respecto al montaje del brazo,
+  compensando traslación y giro del carrito, distorsión de la cámara y altura de los marcadores.
+- Permite calibrar con fotos y analizar imágenes sin cámara conectada.
+- `VisionSession` mantiene la cámara cerrada hasta `activate()` o `scan_once()`.
+  Una captura de diagnóstico se cierra al terminar, agotar tiempo o producirse una excepción.
+- Una observación estable requiere cinco frames recientes y distintos, con pieza y chasis
+  estables en posición y orientación. Los umbrales son configurables.
+- No envía comandos de motores, servos, garra, serial ni ESP-NOW. `motion_executed` siempre es `false`.
+
+**Todavía no está conectado al botón A ni a la secuencia de recogida de la interfaz naranja.**
+Esa conexión requiere editar `src/ui/qt/main_window.py` y probablemente
+`src/ui/qt/workers/gamepad_worker.py`, fuera del alcance autorizado. La secuencia antigua
+`execute_autonomous_pick` usa una posición fija; no debe tomarse como integración de este módulo.
+Tampoco se corrigió aquí el contrato antiguo de retornos entre la UI y `tracker.py`.
+
+El flujo anterior (`tracker.py`, `homography.py`, `calib_matrix.json`) conserva su configuración.
+Su homografía y correcciones empíricas pertenecen a otro montaje y no calibran este flujo.
+`camera.py` conserva `start/stop/read/get_frame`, añade muestras con tiempo y secuencia,
+libera los intentos de apertura fallidos y elimina imágenes antiguas al cerrar o fallar la lectura.
+
+## 1. Preparar los impresos
+
+Desde la raíz del proyecto, con el entorno Python del proyecto:
+
+```powershell
+python -m src.vision patterns
+python -m src.vision init-scene
+```
+
+Se generan en `src/vision/local/` (ignorado por Git):
+
+- `patrones/tablero_9x6_cuadro20mm_A4.svg`: A4 horizontal, **10×7 cuadros**, es decir,
+  **9×6 esquinas interiores**; cada cuadro mide nominalmente 20 mm.
+- `patrones/arucos_0_a_6_40mm_A4.svg`: A4 con los siete marcadores; lado negro exterior nominal 40 mm.
+- Un SVG individual por marcador y `scene.json` para las medidas reales.
+
+Imprimir al **100 %, sin ajustar a página**, sobre superficie plana y rígida. Medir con regla
+el cuadro y el lado negro exterior después de imprimir. El borde blanco NO forma parte
+de `length_mm`. Conservar margen blanco alrededor de cada ArUco y no cubrir el patrón.
+Se pueden usar otros tamaños; registrar sus medidas reales en los parámetros correspondientes.
+
+## 2. Fotos para calibrar la cámara
+
+Se pueden compartir las fotos originales por el chat; idealmente en un ZIP para conservarlas.
+Necesitamos:
+
+1. **15–25 fotos nítidas** del tablero completo, tomadas con la misma cámara que usará el AGV.
+2. Variar posición dentro de la imagen, distancia e inclinación del tablero en ambos ejes;
+   incluir centro, bordes y esquinas. Evitar una serie de fotos frontales casi idénticas.
+3. Mantener resolución, enfoque y zoom que se usarán en la prueba. Desactivar autoenfoque
+   si permite mantener una distancia de trabajo enfocada y repetible.
+4. Enviar los archivos originales, sin recortar ni redimensionar; una foto de un teléfono
+   diferente no calibra la cámara del sistema.
+5. Indicar número de esquinas interiores, lado medido del cuadro en mm, modelo de cámara
+   y resolución de captura. Con estos impresos, usar 9×6 y el lado real cercano a 20 mm.
+
+```powershell
+python -m src.vision calibrate --images src/vision/local/fotos --columns 9 --rows 6 --square-mm 20
+```
+
+También acepta archivos individuales o un comodín entre comillas. Guarda `local/camera.json`
+con K, distorsión, resolución, RMS y errores por foto. El mínimo técnico son ocho vistas
+aceptadas; se recomiendan más. Rechaza fotos ilegibles, de distinta resolución, repetidas o
+sin tablero completo. La diversidad geométrica y un RMS bajo son comprobaciones parciales:
+la precisión física se verifica después con distancias conocidas en la zona real.
+
+La calibración de lente puede reutilizarse en otra pista si no cambian cámara, resolución,
+enfoque, zoom ni procesamiento de la imagen. Mover la cámara exige recalcular su pose,
+lo que hace este módulo en cada frame. No se escala K automáticamente para otra resolución.
+
+## 3. Medir la escena de cada pista
+
+Completar `src/vision/local/scene.json`. Los `null` de la plantilla son medidas pendientes;
+no se sustituyen por dimensiones supuestas. El tablero de ajedrez sirve para la lente;
+**el marco ArUco y sus medidas sirven para localizar la escena**.
+
+Convención: plano de referencia Z=0, +Z arriba, +X y +Y perpendiculares formando un sistema
+de mano derecha. Por ejemplo, vistos desde arriba, +X a la derecha y +Y hacia arriba.
+Los valores son mm y los ángulos son grados. Se mide todo respecto a ese mismo sistema.
+
+| Campo | Cómo obtenerlo |
+| --- | --- |
+| Referencias `center_xy_mm` | Centro de cada ArUco 0–4 en el plano elegido. Medir ambos ejes. |
+| Referencias `length_mm` | Lado negro exterior de cada marcador. |
+| Referencias `yaw_deg` | Giro impreso en el plano. A 0°, derecha del patrón = +X y arriba = +Y. Giro positivo antihorario visto desde arriba. |
+| Base y pieza `length_mm` | Sus lados negros exteriores reales. |
+| Base y pieza `height_above_reference_mm` | Altura del plano impreso de cada marcador sobre Z=0, no altura de su centro en píxeles. |
+| Base `pose_in_arm_base.xyz_mm` | Vector del origen fijo del modelo del brazo al centro del marcador 6, expresado en ejes del montaje del brazo. |
+| Base `pose_in_arm_base.yaw_deg` | Giro del +X impreso del marcador respecto al +X del montaje del brazo cuando B=0°. |
+| Pieza `grasp_offset_marker_mm` | Vector desde el centro impreso del 5 hasta el punto que se quiere agarrar, en ejes del marcador. +Z sale hacia arriba. |
+
+El origen del brazo debe coincidir con el usado por `src/core/kinematics.py`: no confundir
+la plataforma del AGV, el eje del hombro, el centro del marcador y la punta de la garra.
+Por ejemplo, un marcador colocado 20 mm por encima del punto de agarre necesita una
+componente Z de −20 mm en `grasp_offset_marker_mm`; ese ejemplo no sustituye la medida.
+
+Colocar las cuatro referencias de ajuste alrededor de la zona de trabajo, no alineadas.
+Colocar la quinta en una posición conocida y visible. Se requieren **las cinco visibles**
+en cada observación métrica; la pieza debe quedar dentro del polígono de centros de las
+cuatro referencias de ajuste. El marcador de base puede quedar fuera de ese polígono,
+pero debe verse completo. Evitar que el brazo tape referencias y pieza al observar.
+
+Para esta primera versión, las referencias son coplanares y los marcadores de base y pieza
+están horizontales, a las alturas declaradas; el chasis debe estar nivelado. Si la pieza
+se inclina o cambia la altura del marcador, hay que actualizar el modelo. La cámara
+debe quedar por encima de los marcadores. Una imagen monocular con estos supuestos no
+mide por sí sola una altura desconocida. Registrar alturas corrige la perspectiva;
+proyectar todo al suelo daría coordenadas equivocadas para objetos elevados.
+
+Mañana, si cambia la colocación del marco, preparar otra escena con las nuevas medidas.
+Las fotos para intrínsecos no necesitan mostrar la pista completa.
+
+## 4. Probar fotos y luego cámara
+
+```powershell
+# Solo detección 2D: funciona incluso antes de calibrar y medir.
+python -m src.vision analyze --image src/vision/local/prueba.jpg
+
+# Coordenadas con intrínsecos y medidas reales.
+python -m src.vision analyze --image src/vision/local/prueba.jpg --scene src/vision/local/scene.json --calibration src/vision/local/camera.json
+
+# Diagnóstico visual bajo demanda; Q o Esc cierra la cámara.
+python -m src.vision preview --camera 0 --scene src/vision/local/scene.json --calibration src/vision/local/camera.json
+
+# Una medición estable; cierra la cámara incluso si no consigue medir.
+python -m src.vision scan --camera 0 --timeout 5 --scene src/vision/local/scene.json --calibration src/vision/local/camera.json
+```
+
+`analyze` guarda JSON e imagen anotada. `scan` guarda `local/scan.json` y devuelve código 2
+si no obtuvo una observación estable. La cámara solicita la resolución de la calibración;
+si el dispositivo entrega otra, se informa la discrepancia en vez de inventar escala.
+Las coordenadas de una foto guardada tienen `source: offline_image`: no son una lectura
+actual para ejecutar un agarre. `metric_ready` significa que pasó las comprobaciones
+geométricas; `stable` exige además la comprobación temporal de la sesión.
+
+Estados como `camera_calibration_required`, `scene_measurements_required`, `reference_missing`,
+`base_missing`, `target_missing`, `duplicate_ids`, `resolution_mismatch`,
+`validation_marker_mismatch` o `geometry_invalid` explican qué falta. Al faltar un marcador
+o perderse frames se descarta la estabilidad anterior. Nunca se reutiliza una pose vieja
+de la cámara ni una posición antigua de la pieza como nueva medición válida.
+
+## Cálculo y contrato para la futura integración
+
+`ArucoVision.analyze(frame)` devuelve `(VisionObservation, imagen_anotada)`. Su contrato es
+distinto del antiguo `VisionTracker.process_frame`; no se pueden intercambiar sin un adaptador.
+
+1. Detectar IDs/esquinas con refinamiento subpíxel.
+2. Resolver pose de cámara con las 16 esquinas de las cuatro referencias medidas
+   (IPPE e iterativo como alternativa para la vista vertical); verificar reproyección
+   del quinto marcador sin incluirlo en el ajuste.
+3. Desdistorsionar los rayos de las esquinas del 5 y 6 e intersectarlos con sus planos
+   de altura medida. Verificar tamaño y forma para detectar inconsistencias grandes.
+4. Obtener posición y yaw del montaje del brazo a partir del 6 y su offset conocido.
+5. Aplicar el offset de agarre del 5 y transformar el resultado al montaje del brazo:
+   `p_brazo = R_mundo_brazo.T @ (p_agarre_mundo - origen_brazo_mundo)`.
+
+`grasp_point_arm_mm` es el destino cartesiano para una futura etapa de cinemática inversa.
+`target_yaw_arm_deg` describe orientación en el plano; **no es directamente el servo Y**,
+que en este brazo corresponde a roll de muñeca. La visión no cambia los cinco ejes
+B/H/C/P/Y ni G (garra). Lecturas de articulaciones y longitudes entran en la posterior
+planificación/IK, no son necesarias para localizar la pieza respecto al montaje fijo.
+
+La integración deberá ejecutar captura/procesamiento en un worker, transformar el destino
+con la IK existente y comprobar alcance/postura antes de cualquier secuencia física.
+`scan_once` es síncrono y **no se llama desde el hilo de la UI o el bucle del mando**.
+No añadir a este módulo comandos de movimiento ni esperas que frenen el control manual.
+Los tiempos de frame son de recepción monotónica del lector, no sincronización de exposición
+del sensor; la latencia real de cámara y enlace debe medirse en la prueba física.
+
+## Pruebas reproducibles y límites
+
+```powershell
+python -B -m pytest src/vision/tests -q -p no:cacheprovider --basetemp=src/vision/.test-tmp
+```
+
+Las pruebas usan geometría sintética conocida, detección real de ArUco en imágenes renderizadas,
+calibración desde tableros renderizados, distorsión, alturas, chasis trasladado/girado,
+cámara vertical, oclusiones, quinta referencia incorrecta y sesiones con captura simulada.
+No abren cámaras ni conectan hardware. No sustituyen fotos reales, medidas de montaje ni
+verificación del error físico con regla en varios puntos de la pista.
+
+Fuentes de las convenciones y APIs: [calibración de cámara de OpenCV](https://legacy-docs.opencv.org/4.x/d4/d94/tutorial_camera_calibration.html),
+[solvePnP y transformaciones de pose](https://legacy-docs.opencv.org/4.x/d5/d1f/calib3d_solvePnP.html),
+[detección y esquinas de ArUco](https://legacy-docs.opencv.org/4.x/d5/dae/tutorial_aruco_detection.html).

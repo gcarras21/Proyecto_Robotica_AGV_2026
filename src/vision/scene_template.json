@@ -1,0 +1,35 @@
+{
+  "schema": "agv-vision-scene/1",
+  "dictionary": "DICT_4X4_50",
+  "reference_markers": [
+    {"id": 0, "center_xy_mm": null, "length_mm": null, "yaw_deg": 0},
+    {"id": 1, "center_xy_mm": null, "length_mm": null, "yaw_deg": 0},
+    {"id": 2, "center_xy_mm": null, "length_mm": null, "yaw_deg": 0},
+    {"id": 3, "center_xy_mm": null, "length_mm": null, "yaw_deg": 0},
+    {"id": 4, "center_xy_mm": null, "length_mm": null, "yaw_deg": 0}
+  ],
+  "validation_marker_id": 4,
+  "base_marker": {
+    "id": 6,
+    "length_mm": null,
+    "height_above_reference_mm": null,
+    "pose_in_arm_base": {"xyz_mm": null, "yaw_deg": null}
+  },
+  "target_marker": {
+    "id": 5,
+    "length_mm": null,
+    "height_above_reference_mm": null,
+    "grasp_offset_marker_mm": null
+  },
+  "quality": {
+    "max_reference_rms_px": 2.0,
+    "max_validation_rms_px": 3.0,
+    "max_marker_shape_error_fraction": 0.1,
+    "stable_frames": 5,
+    "max_position_spread_mm": 3.0,
+    "max_base_yaw_spread_deg": 2.0,
+    "max_target_yaw_spread_deg": 2.0,
+    "max_frame_age_s": 0.5,
+    "max_stable_window_s": 1.0
+  }
+}

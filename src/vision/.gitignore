@@ -1,0 +1,4 @@
+# Fotos, calibraciones y resultados de cada montaje: locales por defecto.
+local/
+.test-tmp/
+.pytest_cache/

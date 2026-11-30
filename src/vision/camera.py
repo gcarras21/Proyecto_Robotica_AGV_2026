@@ -1,62 +1,98 @@
-import cv2
+"""Captura diferida: construir Camera no abre el dispositivo."""
+from dataclasses import dataclass
 import threading
 import time
 
+import cv2
+
+
+@dataclass(frozen=True)
+class FrameSample:
+    frame: object
+    captured_monotonic_s: float
+    sequence: int
+
+
 class Camera:
     def __init__(self, camera_index=2, width=640, height=480):
-        self.camera_index = camera_index
-        self.width = width
-        self.height = height
-        
+        self.camera_index, self.width, self.height = camera_index, width, height
         self.cap = None
         self.is_running = False
         self.current_frame = None
         self._lock = threading.Lock()
+        self._lifecycle = threading.Lock()
         self._thread = None
-        
+        self._stop_event = threading.Event()
+        self._captured_at = None
+        self._sequence = 0
+
     def start(self):
-        if self.is_running:
-            return
-            
-        # Try normal init first, if fails try DSHOW (for Windows)
-        self.cap = cv2.VideoCapture(self.camera_index)
-        if not self.cap.isOpened():
-            self.cap = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)
-            
-        if not self.cap.isOpened():
-            print(f"Error: No se pudo abrir la cámara {self.camera_index}")
-            return False
-            
-        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-        
-        self.is_running = True
-        self._thread = threading.Thread(target=self._update, daemon=True)
-        self._thread.start()
-        return True
-        
-    def _update(self):
-        while self.is_running:
-            if self.cap is not None:
-                ret, frame = self.cap.read()
-                if ret:
-                    with self._lock:
-                        self.current_frame = frame
-            time.sleep(0.03) # Cap to ~30 fps to save CPU
-            
-    def get_frame(self):
+        with self._lifecycle:
+            if self.is_running:
+                return True
+            if self._thread is not None and self._thread.is_alive():
+                return False
+            capture = cv2.VideoCapture(self.camera_index)
+            if not capture.isOpened():
+                capture.release()
+                capture = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)
+            if not capture.isOpened():
+                capture.release()
+                return False
+            capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+            self._stop_event = threading.Event()
+            with self._lock:
+                self.cap, self.is_running = capture, True
+                self.current_frame, self._captured_at = None, None
+            self._thread = threading.Thread(target=self._update,
+                                            args=(capture, self._stop_event), daemon=True)
+            self._thread.start()
+            return True
+
+    def _update(self, capture, stopped):
+        while not stopped.is_set():
+            try:
+                ok, frame = capture.read()
+            except cv2.error:
+                ok, frame = False, None
+            with self._lock:
+                if stopped.is_set():
+                    break
+                if ok and frame is not None:
+                    self.current_frame = frame
+                    self._captured_at = time.monotonic()
+                    self._sequence += 1
+                else:
+                    self.current_frame, self._captured_at = None, None
+            stopped.wait(0.03)
+
+    def read_sample(self, max_age_s=0.5):
+        """Frame reciente con identidad para no contar el mismo dos veces."""
         with self._lock:
-            if self.current_frame is not None:
-                return self.current_frame.copy()
-            return None
+            if (not self.is_running or self.current_frame is None or self._captured_at is None
+                    or time.monotonic() - self._captured_at > max_age_s):
+                return None
+            return FrameSample(self.current_frame.copy(), self._captured_at, self._sequence)
+
+    def get_frame(self):
+        sample = self.read_sample()
+        return sample.frame if sample is not None else None
 
     def read(self):
-        """Compatibilidad con API de captura estándar (alias de get_frame)."""
+        """Conserva el contrato histórico: devuelve imagen o None (no una tupla)."""
         return self.get_frame()
-            
+
     def stop(self):
-        self.is_running = False
-        if self._thread:
-            self._thread.join(timeout=1.0)
-        if self.cap:
-            self.cap.release()
+        with self._lifecycle:
+            self._stop_event.set()
+            with self._lock:
+                capture, self.cap = self.cap, None
+                self.is_running = False
+                self.current_frame, self._captured_at = None, None
+            if self._thread is not None:
+                self._thread.join(timeout=1.0)
+            if capture is not None:
+                capture.release()
+            if self._thread is not None and not self._thread.is_alive():
+                self._thread = None

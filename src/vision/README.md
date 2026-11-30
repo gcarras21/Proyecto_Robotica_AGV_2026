@@ -105,6 +105,30 @@ y conexión durante la captura se descartan antes de comenzar a mover.
 
 ## 1. Impresos opcionales
 
+### Cotas visibles para la entrega
+
+La vista anotada muestra los bordes del marco con sus longitudes en mm, el origen
+de distancias en el ArUco central de validación (ID 4) y etiquetas de rescate y brazo.
+**cfg** significa **medida configurada**, no una medición independiente de la cámara:
+incluye los lados del marco, la altura declarada de la pieza y la altura de agarre.
+En el perfil real son 490 × 470 mm, 60 mm hasta la cara impresa de la pieza y
+40 mm de altura de agarre. Las fotos originales se siguen guardando sin estas anotaciones.
+
+Con lente calibrada, misma resolución y las cinco referencias validadas, añade:
+
+- X/Y/Z de los centros de los marcadores de pieza y brazo respecto al centro del ID 4.
+- Distancias desde ese origen: **dXY** sobre el plano y **d3D** en el espacio.
+- Separación **brazo–rescate**, tanto en XY como en 3D, cuando ambos se pueden medir.
+- Si ya están completas las medidas del montaje del brazo, también las coordenadas
+  de agarre respecto a su origen físico, diferenciadas de las del marcador.
+
+Permite mostrar la pieza aunque falten medidas del brazo. Si no se conoce el lado
+negro o la altura del marcador 6, indica **faltan medidas** y deja esas distancias
+pendientes. No supone que el marcador de la base esté en el suelo ni que su centro
+coincida con el origen del brazo. Si falta calibración o no valida el marco, no
+presenta coordenadas de cámara en mm como si fueran mediciones correctas.
+Las cotas son informativas: no cambian permisos, secuencias ni controles del robot.
+
 El marco ArUco que ya tienen sirve para calibrar; no hace falta imprimir otro patrón.
 Esta sección permite generar etiquetas de reemplazo o un ajedrez alternativo.
 

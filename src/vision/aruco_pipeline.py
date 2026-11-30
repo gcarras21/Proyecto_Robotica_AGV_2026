@@ -175,8 +175,8 @@ class ArucoVision:
             cv2.aruco.drawDetectedMarkers(annotated, [p.astype(np.float32).reshape(1, 4, 2) for _, p in found],
                                          np.array([[i] for i, _ in found], dtype=np.int32))
         observation = self.locate(found, (frame.shape[1], frame.shape[0]), timestamp)
-        cv2.putText(annotated, observation.status, (12, 24), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.55, (0, 160, 0) if observation.metric_ready else (0, 80, 230), 2)
+        from .distance_overlay import draw_distances
+        draw_distances(annotated, self, found, observation)
         return observation, annotated
 
     def locate(self, found, image_size, timestamp=None):

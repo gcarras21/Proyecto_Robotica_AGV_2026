@@ -43,7 +43,7 @@
 #define PIN_SERVO_CODO      PIN_SERVO_ELBOW
 #define PIN_SERVO_PITCH     14   // Muñeca Pitch (180°)
 #define PIN_SERVO_ROLL      27   // Muñeca Roll (Bono 7-DOF / 180°)
-#define PIN_SERVO_GRIPPER    2   // Pinza autocentrante (180°)
+#define PIN_SERVO_GRIPPER    4   // Pinza autocentrante (180°) - Reasignado a GPIO 4 (GPIO 2 clisaba voltaje por LED integrado)
 
 // --- ENCODERS AS5600 (I2C DUAL) ---
 #define PIN_SDA_ENC_BASE    21   // I2C 0 (Wire)
@@ -379,7 +379,7 @@ void updateHombroSensor() {
 
 void pollEncoders() {
   const unsigned long now = micros();
-  if (now - lastSensorReadMicros >= 4000UL) {
+  if (now - lastSensorReadMicros >= 10000UL) { // 10 ms (100 Hz) para mayor inmunidad a ruido en el bus I2C
     lastSensorReadMicros = now;
     updateBaseSensor();
     updateHombroSensor();
@@ -1246,14 +1246,14 @@ void setup() {
   digitalWrite(PIN_STEP_HOMBRO, LOW);
   setSteppersEnabled(false);
 
-  // 2. Inicializar buses I2C duales a 200 kHz para mejor margen eléctrico
+  // 2. Inicializar buses I2C duales a 100 kHz (Modo Estándar) para máxima inmunidad al ruido eléctrico
   // Bus I2C 0 (Wire): Base (GPIO 21 SDA, GPIO 22 SCL)
-  I2C_Base.begin(PIN_SDA_ENC_BASE, PIN_SCL_ENC_BASE, 200000);
+  I2C_Base.begin(PIN_SDA_ENC_BASE, PIN_SCL_ENC_BASE, 100000);
   delay(50);
   configureAS5600SiliconFilter(I2C_Base);
 
   // Bus I2C 1 (Wire1): Hombro (GPIO 25 SDA, GPIO 26 SCL)
-  I2C_Hombro.begin(PIN_SDA_ENC_HOMBRO, PIN_SCL_ENC_HOMBRO, 200000);
+  I2C_Hombro.begin(PIN_SDA_ENC_HOMBRO, PIN_SCL_ENC_HOMBRO, 100000);
   delay(50);
   configureAS5600SiliconFilter(I2C_Hombro);
 

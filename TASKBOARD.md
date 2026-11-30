@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Restaurar firmware del brazo a version limpia original | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-30 |
 | Gabriel | Reactivar diagnostico I2C y robustez de lectura AS5600 | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-30 |
 | Gabriel | Diagnostico I2C y robustez de lectura AS5600 en Base | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-30 |
 | Balterris | Guardar y compartir fotos originales de calibracion en carpeta de vision | `src/vision/photo_archive.py`, `src/vision/capturas_calibracion/README.md`, `src/ui/qt/workers/vision_worker.py`, `src/ui/qt/workers/photo_upload_worker.py`, `src/ui/qt/main_window.py`, `src/vision/README.md`, `src/vision/tests/test_photo_archive.py`, `tests/test_vision_integration.py` | 2026-11-30 |

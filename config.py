@@ -12,13 +12,17 @@ BAUD_RATE = 115200
 # Esto previene que el brazo intente moverse más allá de su capacidad física y rompa los engranes.
 # Ajusta estos valores conforme vayas probando físicamente el brazo.
 
+# --- Calibración y Límites de la Garra (Gripper) ---
+GRIPPER_CLOSED_DEG = 160.0  # Ángulo de pinza cerrada según calibración
+GRIPPER_OPEN_DEG = 120.0    # Ángulo de pinza abierta según calibración
+
 JOINT_LIMITS = {
     'B': {'min': -180, 'max': 180, 'init': 0},
     'H': {'min': 0, 'max': 180, 'init': 90},
     'C': {'min': 0, 'max': 180, 'init': 0},   # Codo (0° = vertical arriba según Foto 1 y calibración)
     'P': {'min': 0, 'max': 180, 'init': 90},  # Pitch (90° = horizontal al frente según Foto 4, 0° = arriba según Foto 5)
     'Y': {'min': 0, 'max': 180, 'init': 90},  # Roll axial de muñeca (0° izq, 90° centro, 180° der)
-    'G': {'min': 35, 'max': 120, 'init': 35}  # Gripper (35° cerrado, 120° abierto según calibración)
+    'G': {'min': 0, 'max': 180, 'init': int(round(GRIPPER_CLOSED_DEG))}  # Gripper (160° cerrado, 120° abierto según calibración)
 }
 
 # Conversión de coordenadas del modelo a objetivos angulares del firmware.
@@ -59,9 +63,9 @@ SERVO_CALIBRATION = {
         'max_pwm': 180
     },
     'G': {  # Gripper (Pinza)
-        'points': [(35, 35), (120, 120)],
-        'min_pwm': 35,
-        'max_pwm': 120
+        'points': [(0, 0), (180, 180)],
+        'min_pwm': 0,
+        'max_pwm': 180
     }
 }
 
@@ -94,9 +98,12 @@ if os.path.exists(_calib_file):
                 ]
             if "gripper_limits" in _data:
                 _g = _data["gripper_limits"]
+                GRIPPER_CLOSED_DEG = float(_g.get("closed_deg", 160))
+                GRIPPER_OPEN_DEG = float(_g.get("open_deg", 120))
+                JOINT_LIMITS['G']['init'] = int(round(GRIPPER_CLOSED_DEG))
                 SERVO_CALIBRATION['G']['points'] = [
-                    (_g.get("closed_deg", 35), _g.get("closed_deg", 35)),
-                    (_g.get("open_deg", 120), _g.get("open_deg", 120))
+                    (0, 0),
+                    (180, 180)
                 ]
     except Exception as _e:
         pass

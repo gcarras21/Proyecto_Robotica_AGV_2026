@@ -92,13 +92,15 @@ class IndustrialPendantWindow(QMainWindow):
         self._closing = False
 
         # Ángulos articulares actuales calibrados
+        self.gripper_closed_deg = float(GRIPPER_CLOSED_DEG)
+        self.gripper_open_deg = float(GRIPPER_OPEN_DEG)
         self.servos = {
             'B': 0,
             'H': 90,
             'C': 0,
             'P': 90,
             'Y': 90,
-            'G': 35
+            'G': self.gripper_closed_deg
         }
 
         # Posición cartesiana objetivo (sincronizada inicialmente con la pose física de servos)
@@ -376,7 +378,7 @@ class IndustrialPendantWindow(QMainWindow):
             ('C', 'Codo', 0, 180, 0),
             ('P', 'Pitch', 0, 180, 90),
             ('Y', 'Roll', 0, 180, 90),
-            ('G', 'Garra', 35, 120, 35)
+            ('G', 'Garra', 0, 180, int(self.gripper_closed_deg))
         ]
 
         for k, name, min_val, max_val, default_val in joint_configs:
@@ -487,6 +489,54 @@ class IndustrialPendantWindow(QMainWindow):
         l_calib.addWidget(btn_inv_dir)
 
         l_joints.addWidget(card_calib)
+
+        # -------------------------------------------------------------
+        # Tarjeta: Articulación 6: GRIPPER / PINZA (Calibración Rango)
+        # -------------------------------------------------------------
+        card_gripper = QGroupBox("Articulación 6: GRIPPER / PINZA (Calibración Rango)")
+        l_gripper_calib = QVBoxLayout(card_gripper)
+        l_gripper_calib.setSpacing(6)
+
+        # Fila 1: Botones de Fijación de Rangos con etiquetas de estado
+        h_calib_btns = QHBoxLayout()
+        h_calib_btns.setSpacing(6)
+
+        btn_fix_closed = QPushButton("📍 Fijar como CERRADO")
+        btn_fix_closed.setStyleSheet("background-color: #E88374; color: #FFFFFF; font-weight: bold; padding: 5px 8px; border-radius: 4px;")
+        btn_fix_closed.clicked.connect(self.save_current_as_gripper_closed)
+
+        self.lbl_calib_closed = QLabel(f"Cerrado: {int(self.gripper_closed_deg)}°")
+        self.lbl_calib_closed.setStyleSheet("color: #C74B32; font-weight: bold; font-size: 11px;")
+
+        btn_fix_open = QPushButton("📍 Fijar como ABIERTO")
+        btn_fix_open.setStyleSheet("background-color: #7BB88E; color: #FFFFFF; font-weight: bold; padding: 5px 8px; border-radius: 4px;")
+        btn_fix_open.clicked.connect(self.save_current_as_gripper_open)
+
+        self.lbl_calib_open = QLabel(f"Abierto: {int(self.gripper_open_deg)}°")
+        self.lbl_calib_open.setStyleSheet("color: #2EAE4E; font-weight: bold; font-size: 11px;")
+
+        h_calib_btns.addWidget(btn_fix_closed)
+        h_calib_btns.addWidget(self.lbl_calib_closed)
+        h_calib_btns.addWidget(btn_fix_open)
+        h_calib_btns.addWidget(self.lbl_calib_open)
+        l_gripper_calib.addLayout(h_calib_btns)
+
+        # Fila 2: Acciones Rápidas Probar Cerrar / Abrir Pinza
+        h_grip_actions = QHBoxLayout()
+        h_grip_actions.setSpacing(6)
+        btn_grip_close = QPushButton("🤏 Cerrar Pinza")
+        btn_grip_close.setStyleSheet("background-color: #F0E8E1; border: 1px solid #C74B32; color: #C74B32; font-weight: bold; padding: 5px; border-radius: 4px;")
+        btn_grip_close.clicked.connect(lambda: self.set_gripper_deg(self.gripper_closed_deg))
+
+        btn_grip_open = QPushButton("👐 Abrir Pinza")
+        btn_grip_open.setStyleSheet("background-color: #F0E8E1; border: 1px solid #2EAE4E; color: #2EAE4E; font-weight: bold; padding: 5px; border-radius: 4px;")
+        btn_grip_open.clicked.connect(lambda: self.set_gripper_deg(self.gripper_open_deg))
+
+        h_grip_actions.addWidget(btn_grip_close)
+        h_grip_actions.addWidget(btn_grip_open)
+        l_gripper_calib.addLayout(h_grip_actions)
+
+        l_joints.addWidget(card_gripper)
 
         l_joints.addStretch()
         joint_scroll = QScrollArea()
@@ -722,8 +772,8 @@ class IndustrialPendantWindow(QMainWindow):
         l_m2.addWidget(self.lbl_m2_dpad)
 
         h_m2_btns = QHBoxLayout()
-        self.lbl_m2_gripper = QLabel("[ A ] Garra: Cerrada")
-        self.lbl_m2_gripper.setStyleSheet("color: #2EAE4E; font-size: 11px;")
+        self.lbl_m2_gripper = QLabel(f"[ A ] Garra: Cerrada ({int(self.gripper_closed_deg)}°)")
+        self.lbl_m2_gripper.setStyleSheet("color: #C74B32; font-size: 11px; font-weight: bold;")
         h_m2_btns.addWidget(self.lbl_m2_gripper)
 
         self.lbl_m2_home = QLabel("[ X ] Volver a Home")
@@ -1147,8 +1197,13 @@ class IndustrialPendantWindow(QMainWindow):
         matrices = self.kin.get_dh_matrices(s1, s2, s3, s4, s5)
         x, y, z, pitch = self.kin.get_ee_pose(s1, s2, s3, s4, s5)
 
-        # Actualizar visores 3D en GPU con apertura calibrada (35° a 120°)
-        norm_g = max(0.0, min(1.0, (s6 - 35.0) / (120.0 - 35.0)))
+        # Actualizar visores 3D en GPU con apertura calibrada (160° Cerrado, 120° Abierto)
+        c_deg = getattr(self, 'gripper_closed_deg', GRIPPER_CLOSED_DEG)
+        o_deg = getattr(self, 'gripper_open_deg', GRIPPER_OPEN_DEG)
+        if abs(o_deg - c_deg) > 1e-3:
+            norm_g = max(0.0, min(1.0, (s6 - c_deg) / (o_deg - c_deg)))
+        else:
+            norm_g = 0.0
         self.viewport_main.set_arm_state(points, matrices, norm_g)
         self.viewport_dual.set_arm_state(points, matrices, norm_g)
 
@@ -1271,19 +1326,76 @@ class IndustrialPendantWindow(QMainWindow):
         self._apply_joint_values({k: limit['init'] for k, limit in JOINT_LIMITS.items()})
 
     def toggle_gripper(self):
-        """Abre o cierra la garra según los límites calibrados (35° cerrado, 120° abierto)."""
-        curr = self.servos['G']
-        limits = JOINT_LIMITS['G']
-        midpoint = (limits['min'] + limits['max']) / 2
-        new_val = limits['max'] if curr < midpoint else limits['min']
+        """Alterna la garra entre los ángulos calibrados: Cerrado (160°) y Abierto (120°)."""
+        closed_deg = float(getattr(self, 'gripper_closed_deg', GRIPPER_CLOSED_DEG))
+        open_deg = float(getattr(self, 'gripper_open_deg', GRIPPER_OPEN_DEG))
+        curr = float(self.servos.get('G', closed_deg))
+
+        dist_closed = abs(curr - closed_deg)
+        dist_open = abs(curr - open_deg)
+        # Si está más cerca de cerrado, abrir; si está más cerca de abierto, cerrar
+        new_val = open_deg if dist_closed <= dist_open else closed_deg
         if not self._apply_joint_values({'G': new_val}, cancel_trajectory=False):
             return
+
+        is_open = (abs(new_val - open_deg) < abs(new_val - closed_deg))
+        estado = "Abierta" if is_open else "Cerrada"
+        col = "#22C55E" if is_open else "#C74B32"
         if hasattr(self, 'lbl_m2_gripper'):
-            estado = "Abierta" if new_val > midpoint else "Cerrada"
-            col = "#22C55E" if estado == "Abierta" else "#FF4D4F"
-            self.lbl_m2_gripper.setText(f"[ A ] Garra: {estado} ({new_val}°)")
+            self.lbl_m2_gripper.setText(f"[ A ] Garra: {estado} ({int(round(new_val))}°)")
             self.lbl_m2_gripper.setStyleSheet(f"color: {col}; font-weight: bold;")
         self.update_robot_state()
+
+    def set_gripper_deg(self, angle):
+        """Mueve la garra a un ángulo angular específico (ej. 160° cerrado o 120° abierto)."""
+        new_val = float(angle)
+        if not self._apply_joint_values({'G': new_val}, cancel_trajectory=False):
+            return
+        closed_deg = float(getattr(self, 'gripper_closed_deg', GRIPPER_CLOSED_DEG))
+        open_deg = float(getattr(self, 'gripper_open_deg', GRIPPER_OPEN_DEG))
+        is_open = (abs(new_val - open_deg) < abs(new_val - closed_deg))
+        estado = "Abierta" if is_open else "Cerrada"
+        col = "#22C55E" if is_open else "#C74B32"
+        if hasattr(self, 'lbl_m2_gripper'):
+            self.lbl_m2_gripper.setText(f"[ A ] Garra: {estado} ({int(round(new_val))}°)")
+            self.lbl_m2_gripper.setStyleSheet(f"color: {col}; font-weight: bold;")
+        self.update_robot_state()
+
+    def save_current_as_gripper_closed(self):
+        """Fija la posición actual del slider de Garra como ángulo CERRADO y guarda en JSON."""
+        val = float(self.servos.get('G', 160))
+        self.gripper_closed_deg = val
+        if hasattr(self, 'lbl_calib_closed'):
+            self.lbl_calib_closed.setText(f"Cerrado: {int(round(val))}°")
+        self._save_gripper_calibration_json()
+        self.statusBar().showMessage(f"Garra: Ángulo Cerrado calibrado y guardado en {int(round(val))}°")
+
+    def save_current_as_gripper_open(self):
+        """Fija la posición actual del slider de Garra como ángulo ABIERTO y guarda en JSON."""
+        val = float(self.servos.get('G', 120))
+        self.gripper_open_deg = val
+        if hasattr(self, 'lbl_calib_open'):
+            self.lbl_calib_open.setText(f"Abierto: {int(round(val))}°")
+        self._save_gripper_calibration_json()
+        self.statusBar().showMessage(f"Garra: Ángulo Abierto calibrado y guardado en {int(round(val))}°")
+
+    def _save_gripper_calibration_json(self):
+        """Persiste los límites de apertura/cierre de la garra en calibracion_brazo.json."""
+        try:
+            from pathlib import Path
+            json_path = Path(__file__).resolve().parents[3] / 'calibracion_brazo.json'
+            data = {}
+            if json_path.exists():
+                with open(json_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+            data['gripper_limits'] = {
+                'closed_deg': int(round(self.gripper_closed_deg)),
+                'open_deg': int(round(self.gripper_open_deg))
+            }
+            with open(json_path, 'w', encoding='utf-8') as f:
+                json.dump(data, f, indent=4)
+        except Exception as e:
+            print(f"Error al guardar limites de garra en calibracion_brazo.json: {e}")
 
     # =========================================================================
     # SLOTS DE LOS MANDOS XBOX (RECIBIDOS DEL GAMEPAD WORKER)
@@ -1728,10 +1840,10 @@ class IndustrialPendantWindow(QMainWindow):
     def save_home_calibration_to_json(self, h_offset=None, b_offset=None):
         """Persiste los offsets de Home del Hombro y de la Base en calibracion_brazo.json."""
         try:
-            root_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            json_path = os.path.join(root_dir, 'calibracion_brazo.json')
+            from pathlib import Path
+            json_path = Path(__file__).resolve().parents[3] / 'calibracion_brazo.json'
             data = {}
-            if os.path.exists(json_path):
+            if json_path.exists():
                 with open(json_path, 'r', encoding='utf-8') as f:
                     data = json.load(f)
             if 'home_calibration' not in data:

@@ -13,7 +13,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtGui import QImage
 
 from test_manual_control import app, window, pad
-from config import JOINT_LIMITS
+from config import JOINT_LIMITS, GRIPPER_CLOSED_DEG, GRIPPER_OPEN_DEG
 from src.controllers.vision_pick_controller import (build_pick_plan, PickPlan, PickStage,
                                                     ShoulderFeedback, VisionPickController)
 from src.core.kinematics import Kinematics
@@ -64,7 +64,7 @@ def test_full_simulated_pick_uses_detected_point_and_keeps_roll(window, monkeypa
     pose = window.kin.get_ee_pose(*(window.servos[k] for k in ('B', 'H', 'C', 'P', 'Y')))
     np.testing.assert_allclose(pose[:3], (224, -65, 30), atol=.001)
     assert window.servos['Y'] == 90
-    assert window.servos['G'] == JOINT_LIMITS['G']['min']
+    assert window.servos['G'] == GRIPPER_CLOSED_DEG
     window.serial_manager.send_command.assert_not_called()
 
 

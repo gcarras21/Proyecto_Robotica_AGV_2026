@@ -564,6 +564,40 @@ def test_diagnostic_panel_clears_stale_readings(window, monkeypatch):
     assert window.gamepad_worker.inputs_enabled
 
 
+def test_gripper_toggle_calibrated_range_and_button_a(window):
+    from config import GRIPPER_CLOSED_DEG, GRIPPER_OPEN_DEG
+    assert window.servos['G'] == GRIPPER_CLOSED_DEG == 160.0
+    assert "Cerrada" in window.lbl_m2_gripper.text()
+    assert "160" in window.lbl_m2_gripper.text()
+
+    # Toggle 1: abrir
+    window.toggle_gripper()
+    assert window.servos['G'] == GRIPPER_OPEN_DEG == 120.0
+    assert "Abierta" in window.lbl_m2_gripper.text()
+    assert "120" in window.lbl_m2_gripper.text()
+
+    # Toggle 2: cerrar
+    window.toggle_gripper()
+    assert window.servos['G'] == GRIPPER_CLOSED_DEG == 160.0
+    assert "Cerrada" in window.lbl_m2_gripper.text()
+    assert "160" in window.lbl_m2_gripper.text()
+
+    # on_arm_gripper_cmd (invocado por botón A del mando del brazo)
+    window.on_arm_gripper_cmd()
+    assert window.servos['G'] == GRIPPER_OPEN_DEG == 120.0
+
+    # Acciones rápidas de calibración
+    window.set_gripper_deg(145)
+    assert window.servos['G'] == 145.0
+    # Guardar como cerrado
+    window.save_current_as_gripper_closed()
+    assert window.gripper_closed_deg == 145.0
+    # Restaurar a 160
+    window.set_gripper_deg(160)
+    window.save_current_as_gripper_closed()
+    assert window.gripper_closed_deg == 160.0
+
+
 if __name__ == '__main__':
     pytest.main([__file__])
 

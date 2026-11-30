@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import math
 
-from config import JOINT_LIMITS
+from config import JOINT_LIMITS, GRIPPER_OPEN_DEG, GRIPPER_CLOSED_DEG
 from src.core.collision import distance_point_to_segment
 
 
@@ -94,9 +94,9 @@ def build_pick_plan(kin, initial, target_mm, pitch_deg, clearance_mm=40.0,
     lift, _ = vertical(target, (*target[:2], target[2] + lift_mm), grasp_q)
     return PickPlan([
         PickStage('aproximación', approach_commands),
-        PickStage('abrir garra', [{'G': JOINT_LIMITS['G']['max']}]),
+        PickStage('abrir garra', [{'G': GRIPPER_OPEN_DEG}]),
         PickStage('descenso', descent),
-        PickStage('cerrar garra', [{'G': JOINT_LIMITS['G']['min']}]),
+        PickStage('cerrar garra', [{'G': GRIPPER_CLOSED_DEG}]),
         PickStage('retirada', lift),
     ], initial, target, float(pitch_deg))
 

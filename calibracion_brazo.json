@@ -6,7 +6,7 @@
         "gripper": 0
     },
     "gripper_limits": {
-        "closed_deg": 35,
+        "closed_deg": 160,
         "open_deg": 120
     },
     "stepper_steps_per_deg": {

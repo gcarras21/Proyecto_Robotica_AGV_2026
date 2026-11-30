@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Calibracion Gripper 160 cerrado 120 abierto y toggle A | `config.py`, `calibracion_brazo.json`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino`, `src/controllers/vision_pick_controller.py`, `src/ui/qt/main_window.py`, `tests/test_manual_control.py` | 2026-11-30 |
 | Gabriel | Diagnostico Brazo AS5600 y Rampas Suaves Servos | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino`, `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino`, `src/diagnostics/arm_diagnostics.py`, `src/ui/qt/widgets/arm_diagnostics_panel.py`, `src/ui/qt/main_window.py`, `tests/test_arm_diagnostics.py` | 2026-11-30 |
 | Gabriel | Restaurar firmware del brazo a version limpia original | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-30 |
 | Gabriel | Reactivar diagnostico I2C y robustez de lectura AS5600 | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-30 |

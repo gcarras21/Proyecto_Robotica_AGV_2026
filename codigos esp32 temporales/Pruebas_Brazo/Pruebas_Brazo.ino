@@ -173,8 +173,8 @@ int targetPitchUs       = 1500;
 float currentPitchUs    = 1500.0f;
 int targetRollUs        = 1500;
 float currentRollUs     = 1500.0f;
-int targetGripperUs     = 888;
-float currentGripperUs  = 888.0f;
+int targetGripperUs     = 2277;
+float currentGripperUs  = 2277.0f;
 unsigned long lastServoSlewMicros = 0;
 
 // Diagnóstico de arranque y detección de brownout
@@ -757,7 +757,7 @@ void setServoRollPwm(int pwmVal) {
 }
 
 void setServoGripperPwm(int pwmVal) {
-  pwmVal = constrain(pwmVal, 35, 120);
+  pwmVal = constrain(pwmVal, 0, 180);
   targetGripperUs = map(pwmVal, 0, 180, 500, 2500);
 }
 
@@ -1316,11 +1316,11 @@ void setup() {
   servoRoll.attach(PIN_SERVO_ROLL, 500, 2500);
   servoGripper.attach(PIN_SERVO_GRIPPER, 500, 2500);
 
-  // Postura inicial Home de los servos (Calibración 3 Puntos: Codo 0°, Pitch 90°, Roll 90°, Gripper 35°)
+  // Postura inicial Home de los servos (Calibración: Codo 0°, Pitch 90°, Roll 90°, Gripper 160° Cerrado)
   setServoCodoPwm(0);
   setServoPitchPwm(90);
   setServoRollPwm(90);
-  setServoGripperPwm(35);
+  setServoGripperPwm(160);
   currentCodoUs = targetCodoUs;
   currentPitchUs = targetPitchUs;
   currentRollUs = targetRollUs;

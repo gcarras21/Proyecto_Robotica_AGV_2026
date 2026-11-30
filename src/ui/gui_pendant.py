@@ -35,7 +35,7 @@ from config import (
     SERIAL_PORT, BAUD_RATE, JOINT_LIMITS, VISION_OFFSET_X, VISION_OFFSET_Y,
     ARENA_SIZE_X, ARENA_SIZE_Y, AGV_CHASSIS_LENGTH, AGV_CHASSIS_WIDTH, AGV_CHASSIS_HEIGHT,
     ROVER_WHEEL_RADIUS, ROVER_MAX_LINEAR_SPEED, ROVER_MAX_ANGULAR_SPEED, DUAL_OPERATOR_CONFIG,
-    SERVO_CALIBRATION
+    SERVO_CALIBRATION, GRIPPER_CLOSED_DEG, GRIPPER_OPEN_DEG
 )
 
 # Configuración global de CustomTkinter
@@ -1163,11 +1163,11 @@ La cinemática usa Ángulos Matemáticos (q).
 
     def toggle_gripper(self):
         if self.garra_state.get():
-            self.btn_garra.configure(text="Garra (Abierta)", progress_color=GREEN)
-            val = JOINT_LIMITS['G']['max']
+            self.btn_garra.configure(text=f"Garra (Abierta {int(GRIPPER_OPEN_DEG)}°)", progress_color=GREEN)
+            val = GRIPPER_OPEN_DEG
         else:
-            self.btn_garra.configure(text="Garra (Cerrada)", progress_color=RED)
-            val = JOINT_LIMITS['G']['min']
+            self.btn_garra.configure(text=f"Garra (Cerrada {int(GRIPPER_CLOSED_DEG)}°)", progress_color=RED)
+            val = GRIPPER_CLOSED_DEG
             
         self.servos['G'].set(val)
         self.update_plot()
@@ -1281,12 +1281,13 @@ La cinemática usa Ángulos Matemáticos (q).
                 if self.send_to_hw:
                     self.send_to_arduino(k, val)
                 if k == 'G':
-                    if val > (JOINT_LIMITS['G']['min'] + JOINT_LIMITS['G']['max']) / 2:
+                    is_open = abs(val - GRIPPER_OPEN_DEG) < abs(val - GRIPPER_CLOSED_DEG)
+                    if is_open:
                         self.garra_state.set(True)
-                        self.btn_garra.configure(text="Garra (Abierta)", progress_color=GREEN)
+                        self.btn_garra.configure(text=f"Garra (Abierta {int(GRIPPER_OPEN_DEG)}°)", progress_color=GREEN)
                     else:
                         self.garra_state.set(False)
-                        self.btn_garra.configure(text="Garra (Cerrada)", progress_color=RED)
+                        self.btn_garra.configure(text=f"Garra (Cerrada {int(GRIPPER_CLOSED_DEG)}°)", progress_color=RED)
                 
         self._sync_manual_target()
         self.update_plot()
@@ -1328,8 +1329,12 @@ La cinemática usa Ángulos Matemáticos (q).
         self.plot_3d_prism(ax, p0, p1, R=R, sides=8, color=color)
 
     def draw_gripper(self, ax, p, T_matrix, gripper_angle, rot_z=0.0):
-        aperture = 5 + np.clip((gripper_angle - JOINT_LIMITS['G']['min']) /
-                             (JOINT_LIMITS['G']['max'] - JOINT_LIMITS['G']['min']), 0, 1) * 25.0
+        if abs(GRIPPER_OPEN_DEG - GRIPPER_CLOSED_DEG) > 1e-3:
+            norm_aperture = np.clip((gripper_angle - GRIPPER_CLOSED_DEG) /
+                                    (GRIPPER_OPEN_DEG - GRIPPER_CLOSED_DEG), 0, 1)
+        else:
+            norm_aperture = 0.0
+        aperture = 5 + norm_aperture * 25.0
         
         x_ee = T_matrix[0:3, 0]
         y_ee = T_matrix[0:3, 1]
@@ -1715,12 +1720,12 @@ La cinemática usa Ángulos Matemáticos (q).
         target_g = JOINT_LIMITS['G']['init']
         self.servos['G'].set(target_g)
         self.send_to_arduino('G', target_g)
-        if target_g == JOINT_LIMITS['G']['max']:
+        if target_g == GRIPPER_OPEN_DEG:
             self.garra_state.set(True)
-            self.btn_garra.configure(text="Garra (Abierta)", progress_color=GREEN)
+            self.btn_garra.configure(text=f"Garra (Abierta {int(GRIPPER_OPEN_DEG)}°)", progress_color=GREEN)
         else:
             self.garra_state.set(False)
-            self.btn_garra.configure(text="Garra (Cerrada)", progress_color=RED)
+            self.btn_garra.configure(text=f"Garra (Cerrada {int(GRIPPER_CLOSED_DEG)}°)", progress_color=RED)
 
         if fast:
             self.servos['B'].set(target_b)

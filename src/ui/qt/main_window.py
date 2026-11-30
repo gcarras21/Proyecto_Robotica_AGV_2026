@@ -55,7 +55,13 @@ class IndustrialPendantWindow(QMainWindow):
         self.kin = Kinematics()
         self.col = CollisionEngine(self.kin)
         self.rrt = RRT(self.col)
-        self.rover = DifferentialDriveBase(wheel_radius_mm=ROVER_WHEEL_RADIUS, track_gauge_mm=180.0)
+        self.rover = DifferentialDriveBase(
+            wheel_radius_mm=ROVER_WHEEL_RADIUS,
+            track_gauge_mm=180.0,
+            init_x=250.0,
+            init_y=250.0,
+            init_theta=math.pi / 2.0,
+        )
         
         self.serial_manager = None
         self.camera = None
@@ -116,8 +122,9 @@ class IndustrialPendantWindow(QMainWindow):
         # =====================================================================
         self._init_ui()
 
-        # Actualizar cinemática inicial en el visor 3D
+        # Actualizar cinemática inicial en el visor 3D y posicionar AGV en DEPLOY (250, 250, 90°)
         self.update_robot_state()
+        self.reset_agv_odometry()
         self.gamepad_worker.start()
 
     def _init_ui(self):
@@ -813,7 +820,7 @@ class IndustrialPendantWindow(QMainWindow):
         l_odom = QVBoxLayout(grp_odom)
         l_odom.setSpacing(6)
 
-        self.lbl_agv_pos = QLabel("Posición: X=0.0 mm | Y=0.0 mm | θ=0.0°")
+        self.lbl_agv_pos = QLabel("Posición: X=250.0 mm | Y=250.0 mm | θ=90.0°")
         self.lbl_agv_pos.setStyleSheet("font-size: 12px; font-weight: bold; color: #FF7A00; font-family: monospace;")
         l_odom.addWidget(self.lbl_agv_pos)
 
@@ -825,7 +832,7 @@ class IndustrialPendantWindow(QMainWindow):
         self.lbl_agv_hw_tel.setStyleSheet("font-family: monospace; font-size: 11px; color: #00E5FF;")
         l_odom.addWidget(self.lbl_agv_hw_tel)
 
-        btn_reset_odom = QPushButton("🔄 Resetear Odometría a Origen (0,0)")
+        btn_reset_odom = QPushButton("🔄 Resetear a Zona DEPLOY (250, 250, 90°)")
         btn_reset_odom.clicked.connect(self.reset_agv_odometry)
         l_odom.addWidget(btn_reset_odom)
 
@@ -1241,14 +1248,19 @@ class IndustrialPendantWindow(QMainWindow):
 
     def reset_agv_odometry(self):
         """Reinicia la pose a la Zona de Despliegue oficial IMEC4410 (250, 250, 90°)."""
-        self.rover.pose.x = 250.0
-        self.rover.pose.y = 250.0
-        self.rover.pose.theta = math.pi / 2.0
-        self.viewport_main.agv_trail.clear()
-        self.viewport_dual.agv_trail.clear()
+        self.rover.reset_odometry(250.0, 250.0, math.pi / 2.0)
+        if hasattr(self, 'viewport_main'):
+            self.viewport_main.agv_trail.clear()
+            self.viewport_main.set_agv_pose(250.0, 250.0, math.pi / 2.0)
+        if hasattr(self, 'viewport_dual'):
+            self.viewport_dual.agv_trail.clear()
+            self.viewport_dual.set_agv_pose(250.0, 250.0, math.pi / 2.0)
         if hasattr(self, 'arena_2d'):
             self.arena_2d.reset_trail()
-        self.drive_agv(0.0, 0.0)
+            self.arena_2d.set_pose(250.0, 250.0, math.pi / 2.0, 0.0, 0.0, 0.0, 0.0)
+        if hasattr(self, 'lbl_agv_pos'):
+            self.lbl_agv_pos.setText("Posición: X=250.0 mm | Y=250.0 mm | θ=90.0°")
+        self.drive_agv(0.0, 0.0, send_hardware=False)
 
     # =========================================================================
     # COMUNICACIÓN SERIAL HARDWARE (ESP32 / ARDUINO)

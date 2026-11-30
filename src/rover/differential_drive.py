@@ -22,12 +22,20 @@ class OdometryPose:
         return math.degrees(self.theta)
 
 class DifferentialDriveBase:
-    def __init__(self, wheel_radius_mm: float = 32.5, track_gauge_mm: float = 180.0, wheelbase_mm: float = 220.0):
+    def __init__(
+        self,
+        wheel_radius_mm: float = 32.5,
+        track_gauge_mm: float = 180.0,
+        wheelbase_mm: float = 220.0,
+        init_x: float = 0.0,
+        init_y: float = 0.0,
+        init_theta: float = 0.0,
+    ):
         self.r = wheel_radius_mm
         self.L = track_gauge_mm
         self.lx = wheelbase_mm / 2.0
         self.ly = track_gauge_mm / 2.0
-        self.pose = OdometryPose()
+        self.pose = OdometryPose(x=init_x, y=init_y, theta=init_theta)
         
         # Velocidades actuales
         self.linear_v = 0.0   # mm/s

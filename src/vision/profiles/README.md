@@ -71,7 +71,8 @@ estima con las 17 fotos iniciales: RMS de ajuste 1.431 px, RMS combinado de marc
 en las siete fotos reservadas 4.947 px y peor quinta referencia 9.773 px. La mejora
 del ajuste no significa que la calibración ya generalice a otras vistas.
 Se conserva la serie para repetir el cálculo al comprobar medidas y planitud.
-No se generó una calibración de producción ni se relajaron los umbrales.
+El perfil habitual mantiene los umbrales de 2/3 px. Tras aceptar el usuario el
+ajuste aproximado, se preparó el perfil provisional de prueba descrito al final.
 
 Al reemplazar los impresos, conservar cada ID en su posición y orientación,
 lado negro de 50 mm, borde completo, margen blanco y superficie plana. Volver a
@@ -106,9 +107,9 @@ impreso nuevo en el perfil.
 4. Usar **Iniciar Cámara** para comprobar los cinco IDs; la vista previa permite
    detectar sin calibración y sin mover el brazo.
 
-Para completar las medidas que falten, guardar una copia de este perfil en
-`src/vision/local/scene.json` y rellenar los campos pendientes. Los de la base
-siguen en `null`; no se asigna automáticamente el tamaño de los marcadores del marco al del robot.
+Las medidas actuales de la base ID12 están configuradas. Para ajustar el montaje
+en otra computadora, usar el formulario de base en **Configuración avanzada**;
+se guarda una copia local en `src/vision/local/scene.json`.
 
 ## Pieza actual: marcador leído como 11
 
@@ -140,7 +141,7 @@ El tablero puede transportarse a la entrega: si conserva medidas y rigidez, esta
 coordenadas siguen sirviendo. Se recalcula la pose respecto a la cámara en cada frame.
 Debe quedar plano; doblarlo o despegar/reubicar sus marcadores cambia la geometría.
 
-El robot no necesita una posición fija respecto al tablero: el ArUco 6 localiza su
+El robot no necesita una posición fija respecto al tablero: el ArUco 12 localiza su
 montaje. Sí se necesita el offset **fijo del 12 respecto al origen del brazo**, además
 de las alturas de los marcadores y del offset del marcador de la pieza al punto de agarre.
 
@@ -209,3 +210,65 @@ La precisión física sigue pendiente de comprobar con distancias reales tras la
 El [tablero de ajedrez](calibracion_ajedrez_9x6_20mm_A4.svg) queda como alternativa opcional:
 A4 horizontal, 9×6 esquinas interiores y cuadros nominales de 20 mm. Solo quien elija ese
 método necesita imprimirlo y medir sus cuadros; este montaje puede usar directamente los ArUco.
+
+## Primera prueba con la calibración provisional aceptada
+
+Archivos preparados con las 26 fotos originales de la sesión publicada en el
+commit `3443c24` (24 vistas completas aceptadas; fotos 10 y 25 descartadas):
+
+- [Calibración Camo 1280×720 provisional](camera_camo_1280x720_provisional.json).
+- [Escena 455×477 para prueba provisional](tablero_455x477_prueba_provisional.json).
+
+El RMS global del ajuste es **2.527 px** y el peor error del ID4 en esa serie es
+**8.569 px**. Son medidas de ajuste en imagen; no garantizan una precisión de
+agarre en milímetros. La comprobación previa con siete vistas reservadas obtuvo
+4.947 px en referencias y hasta 9.773 px en el ID4, usando otra K ajustada solo
+en las 17 vistas iniciales. Ese resultado se conserva en los metadatos; la
+calibración provisional final usa las 24 vistas y aún no tiene validación física.
+
+Solo la escena provisional admite **3 px** en las referencias y **10 px** en
+el ID4. Conserva las demás comprobaciones de geometría, estabilidad y ruta.
+Las medidas del tablero, los IDs y el montaje del brazo son iguales a los del
+perfil habitual. El límite ampliado del ID4 permite probar el ajuste aceptado;
+no reduce el error de las observaciones.
+
+Para usar los archivos en la interfaz naranja:
+
+1. Abrir **Visión Artificial → Configuración avanzada**.
+2. En **Cargar medidas del marco / base / pieza**, elegir la escena provisional.
+3. En **Cargar calibración de cámara**, elegir el archivo Camo provisional.
+4. Mantener salida **1280×720** y el mismo teléfono, lente, zoom, enfoque y
+   orientación de salida usados en las fotos. Seleccionar la fuente que muestre
+   Camo (0 en esta computadora, 1 en la otra computadora identificada antes).
+5. Iniciar la vista previa y comprobar distancias con una regla. Probar primero
+   la ruta en simulación y después el agarre físico. No hace falta tomar más
+   fotos para cargar este ajuste aproximado. El botón de recalibración conserva
+   su criterio de ajuste habitual de 2 px; cargar estos JSON para esta prueba.
+
+En esta computadora también se guardaron una copia local de la calibración y
+las rutas seleccionadas en las preferencias locales. Al abrir una ventana nueva
+se pueden cargar estas preferencias; si una ventana anterior conserva otra
+selección, elegir explícitamente ambos archivos.
+
+### Dónde colocar el rescate para empezar
+
+Empezar **cerca del ArUco 4 central**, dejando aproximadamente **8–10 cm entre
+su centro y el centro de la pieza**, sin cubrir el código, su margen blanco ni
+los otros marcadores. Es una disposición inicial cómoda para observar el
+rescate; no implica que se haya medido menor error de cámara en ese punto.
+
+Estacionar el carrito con la pieza **de frente al brazo, a unos 29 cm en
+horizontal del eje de giro B**. Con el montaje informado, equivale a unos
+**20 cm por delante del centro del ID12**. No medir desde el borde del carrito
+ni usar la distancia diagonal desde el hombro.
+
+El planificador actual produjo rutas completas de aproximación, descenso y
+retirada a 27.5, 28.75 y 30 cm, desde la postura inicial configurada, con punta
+de garra a 40 mm sobre cartulina, hombro a aproximadamente 230 mm, pitch −45°,
+aproximación de 40 mm y retirada de 60 mm. A 25 y 32.5 cm no obtuvo esa ruta.
+Esta comprobación usa el modelo, no motores. Otra postura, altura o pitch
+pueden cambiar el alcance. Mantener visibles los IDs 0–4, 11 y 12.
+
+Como la base viaja con el AGV, ningún ArUco del tablero garantiza por sí solo
+que el brazo alcance: se conserva la posición de la pieza y se aproxima el
+carrito hasta conseguir esa separación y una ruta aceptada.

@@ -1,0 +1,187 @@
+{
+  "schema": "agv-vision-scene/1",
+  "dictionary": "DICT_6X6_250",
+  "reference_markers": [
+    {
+      "id": 0,
+      "center_xy_mm": [
+        227.5,
+        233.4
+      ],
+      "length_mm": 50.0,
+      "yaw_deg": -87.7
+    },
+    {
+      "id": 1,
+      "center_xy_mm": [
+        227.5,
+        -243.6
+      ],
+      "length_mm": 50.0,
+      "yaw_deg": -92.5
+    },
+    {
+      "id": 2,
+      "center_xy_mm": [
+        -227.5,
+        -243.6
+      ],
+      "length_mm": 50.0,
+      "yaw_deg": -86.9
+    },
+    {
+      "id": 3,
+      "center_xy_mm": [
+        -227.5,
+        233.4
+      ],
+      "length_mm": 50.0,
+      "yaw_deg": -89.6
+    },
+    {
+      "id": 4,
+      "center_xy_mm": [
+        0.0,
+        0.0
+      ],
+      "length_mm": 50.0,
+      "yaw_deg": -89.1
+    }
+  ],
+  "validation_marker_id": 4,
+  "base_marker": {
+    "id": 12,
+    "length_mm": 22.0,
+    "height_above_reference_mm": 64.0,
+    "pose_in_arm_base": {
+      "xyz_mm": [
+        90.0,
+        0.0,
+        -106.0
+      ],
+      "yaw_deg": 0.0
+    }
+  },
+  "target_marker": {
+    "id": 11,
+    "length_mm": 22.0,
+    "height_above_reference_mm": 60.0,
+    "grasp_offset_marker_mm": [
+      0.0,
+      0.0,
+      -20.0
+    ]
+  },
+  "quality": {
+    "max_reference_rms_px": 3.0,
+    "max_validation_rms_px": 10.0,
+    "max_marker_shape_error_fraction": 0.1,
+    "stable_frames": 5,
+    "max_position_spread_mm": 3.0,
+    "max_base_yaw_spread_deg": 2.0,
+    "max_target_yaw_spread_deg": 2.0,
+    "max_frame_age_s": 0.5,
+    "max_stable_window_s": 1.0
+  },
+  "setup_notes": {
+    "origin": "Centro del marcador 4; Z=0 en la superficie impresa del marco",
+    "axes": "+X hacia la derecha y +Y hacia arriba de la foto anotada, vistos desde arriba; +Z fuera del tablero",
+    "measured_by_user": "Usuario confirmó usar 455x477 mm entre centros exteriores el 2026-11-30, tras contrastar la estimación de las 26 fotos. Lados negros declarados 50 mm",
+    "legacy_filename": "Se conserva tablero_490x470_6x6.json para compatibilidad con las interfaces y scripts existentes; las medidas actuales son 455x477 mm",
+    "center_offsets_status": "X del 4 se mantiene centrado entre columnas (227.5 mm por lado). Para Y se conserva provisionalmente la proporción anterior 230:240: fila superior +233.4 mm e inferior -243.6 mm. Estos offsets se derivaron de las medidas anteriores; no son nuevas mediciones del centro 4",
+    "detected_layout": "Arriba izquierda=3, arriba derecha=0, abajo derecha=1, abajo izquierda=2; estos IDs se leyeron en la foto de referencia",
+    "dictionary_status": "6x6_250 es compatible con los cuatro códigos exteriores; la foto no distingue entre diccionarios 6x6 que comparten esos códigos",
+    "yaw_status": "Giros individuales estimados en el plano del tablero: 0=-87.7, 1=-92.5, 2=-86.9, 3=-89.6, 4=-89.1 grados. No son medidas fisicas exactas ni inclinaciones fuera del plano. Se usan por solicitud del usuario; la lente aun no esta validada",
+    "yaw_estimation": {
+      "method": "Rectificacion proyectiva por los centros exteriores con marco 455x477; orientacion rigida de las cuatro esquinas por vista y mediana entre vistas",
+      "source_commit": "3443c24",
+      "source_session": "20261130_120255_UTC_5deb9d54",
+      "training_photo_numbers": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18
+      ],
+      "held_out_photo_numbers": [
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        26
+      ],
+      "per_view_std_deg": {
+        "0": 0.397,
+        "1": 0.813,
+        "2": 0.964,
+        "3": 0.738,
+        "4": 0.737
+      },
+      "independence": "ID4 no interviene en K ni poses. Su yaw se estimo con las 17 fotos iniciales; su comprobacion independiente se hace en las 7 fotos reservadas"
+    },
+    "center_marker_status": "En la foto actualizada se detectaron automáticamente los cinco IDs 0,1,2,3,4 con DICT_6X6_250 y refinamiento subpíxel estándar; el central 4 ya tiene detección completa",
+    "camera_status": "Archivo provisional camera_camo_1280x720_provisional.json: RMS global 2.527 px en 24 de 26 fotos; quinta referencia hasta 8.569 px. Ajuste aproximado aceptado por usuario. Precision fisica pendiente.",
+    "calibration_diagnostic": {
+      "validated": false,
+      "rms_px": 2.527,
+      "reference_limit_px": 2.0,
+      "fifth_max_px": 8.569,
+      "fifth_limit_px": 3.0,
+      "provisional": true,
+      "trial_reference_limit_px": 3.0,
+      "trial_fifth_limit_px": 10.0
+    },
+    "yaw_heldout_validation": {
+      "training_views": 17,
+      "test_views": 7,
+      "training_rms_px": 1.431,
+      "test_reference_combined_rms_px": 4.947,
+      "test_fifth_max_px": 9.773,
+      "passed": false
+    },
+    "target_marker_status": "En la foto de la pieza se detectó ID 11 con DICT_6X6_250, junto a los cinco marcadores del marco. Se configura ese ID real; el perfil general conserva su ID 5 predeterminado",
+    "base_marker_status": "ID12 comprobado en Camo. Lado negro 22 mm, cara impresa a 64 mm sobre cartulina y giro aproximado 0 grados. Montaje fijo/horizontal confirmado, marcador 90 mm delante. Hombro a unos 230 mm de cartulina; L1=60 da origen a 170 mm y offset XYZ=[90,0,-106] mm. Altura aproximada, precision fisica pendiente",
+    "base_mount_report": {
+      "distance_mm_reported": 90.0,
+      "user_description": "Usuario confirmo ID12 delante de la base en horizontal y eje del hombro aproximadamente a 230 mm sobre cartulina. Vector origen del brazo a marcador: [90,0,-106] mm",
+      "offsets_confirmed": true,
+      "xy_confirmed": true,
+      "z_confirmed": true,
+      "height_measurement_is_approximate": true,
+      "physical_accuracy_verified": false,
+      "shoulder_axis_height_above_reference_mm": 230.0,
+      "model_L1_mm": 60.0,
+      "arm_origin_height_above_reference_mm": 170.0,
+      "z_derivation": "Origen de brazo=230-60=170 mm sobre cartulina; offset Z marcador=64-170=-106 mm",
+      "vector_convention": "pose_in_arm_base.xyz_mm va del origen del brazo al centro del ID12. +X es frente con B=0, +Y lateral izquierdo y +Z vertical arriba",
+      "yaw_status": "0 grados aproximado, declarado por el usuario; confirmar alineacion del patron respecto al frente B=0",
+      "mounting_status": "Usuario confirmo que permanece fijo respecto al soporte y horizontal, sin girar con B",
+      "fixed_horizontal_confirmed": true
+    },
+    "target_measurements": "Lado negro aproximado 22 mm, confirmado sin margen blanco. Altura de cara impresa 60 mm y altura deseada de punta de garra 40 mm sobre cartulina, informadas por el usuario",
+    "grasp_xy_status": "Se supone agarre alineado verticalmente con el centro del marcador: offsets X/Y=0. Si el marcador o el agarre quedan descentrados, medir y corregir esos dos offsets",
+    "pending": "Comprobar distancias con regla en la posicion de uso y verificar el agarre en simulacion. Montaje ID12 y altura de hombro son aproximados; comprobar precision fisica.",
+    "provisional_trial": {
+      "status": "provisional",
+      "camera_file": "src/vision/profiles/camera_camo_1280x720_provisional.json",
+      "source_scene": "src/vision/profiles/tablero_490x470_6x6.json",
+      "thresholds": "Solo este perfil de prueba admite 3 px en referencias y 10 px en ID4. El perfil habitual conserva sus limites 2/3 px.",
+      "calibration_error_meaning": "2.527 px es RMS global de ajuste, no error garantizado en milimetros ni del TCP. El ID4 llego a 8.569 px.",
+      "recommended_start": "Pieza cerca de ID4 sin taparlo (aprox. 80-100 mm entre centros), de frente al brazo a unos 290 mm del eje B; ID12 queda aprox. 200 mm detras de la pieza en horizontal. Los IDs 0-4, 11 y 12 deben quedar visibles. Esto es una disposicion inicial, no una validacion fisica."
+    }
+  }
+}

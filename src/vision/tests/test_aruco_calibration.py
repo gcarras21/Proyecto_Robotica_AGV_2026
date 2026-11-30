@@ -55,6 +55,8 @@ def write_aruco_photos(folder, count=16):
 
 def test_recovers_intrinsics_without_robot_and_excludes_elevated_piece():
     scene, k, d, views = aruco_views()
+    # Este caso prueba una base sin medir, aunque el perfil real ya tenga altura.
+    scene.base['height_above_reference_mm'] = None
     assert scene.base['height_above_reference_mm'] is None
     for view in views:
         view[11] = np.full((4, 2), np.nan)  # La pieza no pertenece al marco de calibración.

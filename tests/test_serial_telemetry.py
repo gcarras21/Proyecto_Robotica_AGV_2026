@@ -49,3 +49,13 @@ def test_arm_send_does_not_discard_agv_data_or_change_command():
     subject.arduino.write.assert_called_once_with(b'P:87\n')
     subject.arduino.reset_input_buffer.assert_not_called()
     assert len(subject.read_incoming_lines()) == 30
+
+
+def test_failed_arm_write_is_reported_and_can_be_retried():
+    subject = manager()
+    subject.arduino.write.side_effect = OSError('enlace desconectado')
+    assert subject.send_command('H', 95) is False
+    assert 'H' not in subject.last_sent
+    subject.arduino.write.side_effect = None
+    assert subject.send_command('H', 95) is True
+    assert subject.last_sent['H'] == 95

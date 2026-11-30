@@ -8,14 +8,14 @@ import sys
 import os
 import math
 import time
-import cv2
-import numpy as np
+from pathlib import Path
 
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QTabWidget, QGroupBox, QPushButton, QLabel, QSlider, QProgressBar,
     QDoubleSpinBox, QComboBox, QSplitter, QTableWidget, QTableWidgetItem,
-    QHeaderView, QMessageBox, QFrame, QScrollArea, QCheckBox
+    QHeaderView, QMessageBox, QFrame, QScrollArea, QCheckBox,
+    QLineEdit, QSpinBox, QFormLayout, QFileDialog
 )
 from PyQt6.QtCore import Qt, QTimer, pyqtSlot, QUrl
 from PyQt6.QtGui import QColor, QFont, QPixmap, QImage, QPainter, QPen, QDesktopServices
@@ -26,6 +26,8 @@ from src.ui.qt.widgets.gl_viewport import GLRobotViewport
 from src.ui.qt.widgets.arena_2d_widget import AGVArena2DWidget
 from src.ui.qt.widgets.agv_diagnostics_panel import AGVDiagnosticsPanel
 from src.ui.qt.workers.gamepad_worker import GamepadWorker
+from src.ui.qt.workers.vision_worker import VisionWorker, VISION_DIR
+from src.controllers.vision_pick_controller import VisionPickController, ShoulderFeedback
 
 # Importar motores del proyecto existente (100% reutilizados)
 from src.core.kinematics import Kinematics, JOINT_LIMITS
@@ -37,8 +39,9 @@ from src.hardware.agv_link import AGVCommandSender, AGVConfigLink, AGVDriveConfi
 from src.diagnostics.agv_diagnostics import AGVDiagnostics
 from src.hardware.joint_calibration import joint_to_hardware, joint_from_hardware
 import serial.tools.list_ports
-from src.vision.camera import Camera
-from src.vision.tracker import VisionTracker
+from src.vision.camera import parse_camera_source
+from src.vision.calibration import CameraCalibration
+from src.vision.aruco_pipeline import SceneConfig
 from config import *
 
 
@@ -69,7 +72,18 @@ class IndustrialPendantWindow(QMainWindow):
         
         self.serial_manager = None
         self.camera = None
-        self.tracker = VisionTracker()
+        self._vision_worker = None
+        self._vision_mode = None
+        self._vision_pending_scan = False
+        self._vision_generation = 0
+        self._vision_gamepad_binding = None
+        self._vision_pick = VisionPickController()
+        self._vision_timer = QTimer(self)
+        self._vision_timer.setInterval(40)
+        self._vision_timer.timeout.connect(self._advance_vision_pick)
+        self._shoulder_feedback = None
+        self._last_agv_motion_at = float('-inf')
+        self._closing = False
 
         # Ángulos articulares actuales calibrados
         self.servos = {
@@ -659,7 +673,7 @@ class IndustrialPendantWindow(QMainWindow):
         self.lbl_m1_auth.setStyleSheet("background-color: #FDF5EE; border: 1px solid #2EAE4E; padding: 5px; border-radius: 6px; color: #2EAE4E; font-weight: bold; font-size: 11px;")
         l_m1.addWidget(self.lbl_m1_auth)
 
-        self.lbl_m1_pick = QLabel("[ A ] Reservado para visión (sin acción manual)")
+        self.lbl_m1_pick = QLabel('[ A ] Capturar y recoger con visión')
         self.lbl_m1_pick.setStyleSheet("color: #8E7569; font-size: 11px;")
         l_m1.addWidget(self.lbl_m1_pick)
 
@@ -769,7 +783,7 @@ class IndustrialPendantWindow(QMainWindow):
         layout.setSpacing(10)
 
         # Visor de Cámara con relación de aspecto 16:9
-        self.lbl_cam_view = QLabel("CÁMARA DESCONECTADA\n(Presiona '▶ Iniciar Cámara' para transmitir)")
+        self.lbl_cam_view = QLabel("TELÉFONO / CÁMARA APAGADA\nConecta por USB y selecciona su cámara en Windows.")
         self.lbl_cam_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_cam_view.setStyleSheet("background-color: #F5EBE1; border: 1px dashed #D9C9BC; border-radius: 8px; font-size: 13px; color: #8E7569;")
         self.lbl_cam_view.setMinimumSize(640, 360)
@@ -782,36 +796,94 @@ class IndustrialPendantWindow(QMainWindow):
         v_layout.setContentsMargins(10, 10, 10, 10)
         v_layout.setSpacing(8)
 
-        lbl_v_title = QLabel("CONTROL DE CÁMARA USB")
+        lbl_v_title = QLabel("VISIÓN · TELÉFONO POR USB")
         lbl_v_title.setStyleSheet("font-size: 12px; font-weight: bold; color: #C75F41;")
         v_layout.addWidget(lbl_v_title)
+
+        form = QFormLayout()
+        self.vision_source = QLineEdit('0')
+        self.vision_source.setPlaceholderText('Índice de Windows: 0, 1, 2… o URL de video')
+        form.addRow('Cámara / video:', self.vision_source)
+        self.vision_width = QSpinBox(); self.vision_width.setRange(160, 8192); self.vision_width.setValue(1280)
+        self.vision_height = QSpinBox(); self.vision_height.setRange(120, 8192); self.vision_height.setValue(720)
+        form.addRow('Ancho solicitado:', self.vision_width)
+        form.addRow('Alto solicitado:', self.vision_height)
+        self.vision_scene_path = QLineEdit(str(VISION_DIR / 'local' / 'scene.json'))
+        if not Path(self.vision_scene_path.text()).is_file():
+            self.vision_scene_path.setText(str(VISION_DIR / 'scene_template.json'))
+        self.vision_calibration_path = QLineEdit(str(VISION_DIR / 'local' / 'camera.json'))
+        form.addRow('Escena (medidas):', self.vision_scene_path)
+        form.addRow('Calibración lente:', self.vision_calibration_path)
+        v_layout.addLayout(form)
+        self.btn_load_scene = QPushButton('📂 Cargar medidas del marco/base/pieza')
+        self.btn_load_scene.clicked.connect(self.load_vision_scene)
+        v_layout.addWidget(self.btn_load_scene)
+        self.btn_load_camera_calibration = QPushButton('📂 Cargar calibración de cámara')
+        self.btn_load_camera_calibration.clicked.connect(self.load_camera_calibration)
+        v_layout.addWidget(self.btn_load_camera_calibration)
 
         self.btn_toggle_cam = QPushButton("▶️ Iniciar Cámara")
         self.btn_toggle_cam.setObjectName("btn_success")
         self.btn_toggle_cam.clicked.connect(self.toggle_camera)
         v_layout.addWidget(self.btn_toggle_cam)
 
-        btn_calib = QPushButton("🎯 Calibrar Espacio (4 Pts)")
-        btn_calib.clicked.connect(self.start_vision_calibration)
-        v_layout.addWidget(btn_calib)
+        self.btn_vision_photo = QPushButton('📷 Guardar foto original para calibrar')
+        self.btn_vision_photo.setEnabled(False)
+        self.btn_vision_photo.clicked.connect(self.save_vision_photo)
+        v_layout.addWidget(self.btn_vision_photo)
 
-        btn_pick = QPushButton("🤖 Pick & Place Autónomo")
-        btn_pick.setObjectName("btn_primary")
-        btn_pick.clicked.connect(self.execute_autonomous_pick)
-        v_layout.addWidget(btn_pick)
+        board_form = QFormLayout()
+        self.vision_columns = QSpinBox(); self.vision_columns.setRange(3, 30); self.vision_columns.setValue(9)
+        self.vision_rows = QSpinBox(); self.vision_rows.setRange(3, 30); self.vision_rows.setValue(6)
+        self.vision_square_mm = QDoubleSpinBox(); self.vision_square_mm.setRange(1, 200); self.vision_square_mm.setValue(20)
+        self.vision_square_mm.setSuffix(' mm')
+        board_form.addRow('Esquinas por fila:', self.vision_columns)
+        board_form.addRow('Esquinas por columna:', self.vision_rows)
+        board_form.addRow('Lado real del cuadro:', self.vision_square_mm)
+        v_layout.addLayout(board_form)
+
+        self.btn_vision_calib = QPushButton('🎯 Calibrar cámara con fotos')
+        self.btn_vision_calib.clicked.connect(self.start_vision_calibration)
+        v_layout.addWidget(self.btn_vision_calib)
+
+        pick_form = QFormLayout()
+        self.vision_pitch = QDoubleSpinBox(); self.vision_pitch.setRange(-180, 90); self.vision_pitch.setValue(-45)
+        self.vision_pitch.setSuffix('°')
+        self.vision_clearance = QDoubleSpinBox(); self.vision_clearance.setRange(1, 200); self.vision_clearance.setValue(40)
+        self.vision_clearance.setSuffix(' mm')
+        self.vision_lift = QDoubleSpinBox(); self.vision_lift.setRange(1, 200); self.vision_lift.setValue(60)
+        self.vision_lift.setSuffix(' mm')
+        pick_form.addRow('Pitch de agarre:', self.vision_pitch)
+        pick_form.addRow('Aproximación arriba:', self.vision_clearance)
+        pick_form.addRow('Retirada arriba:', self.vision_lift)
+        v_layout.addLayout(pick_form)
+
+        self.btn_vision_pick = QPushButton('🤖 Capturar y recoger · A del carrito')
+        self.btn_vision_pick.setObjectName('btn_primary')
+        self.btn_vision_pick.clicked.connect(self.execute_autonomous_pick)
+        v_layout.addWidget(self.btn_vision_pick)
+        self.btn_vision_cancel = QPushButton('Cancelar secuencia / cerrar cámara')
+        self.btn_vision_cancel.setEnabled(False)
+        self.btn_vision_cancel.clicked.connect(lambda: self.cancel_vision_operation('Cancelado por el operador', all_tasks=True))
+        v_layout.addWidget(self.btn_vision_cancel)
 
         # Card de estado de detección
         card_detect = QFrame()
         card_detect.setStyleSheet("background-color: #FFFDFB; border: 1px solid #EBDCD0; border-radius: 6px; padding: 6px;")
         l_det = QVBoxLayout(card_detect)
         l_det.addWidget(QLabel("Detección de Objetivos:"))
-        self.lbl_detect_status = QLabel("Buscando cubos y marcas ArUco...")
+        self.lbl_detect_status = QLabel('Cámara apagada. Marco 0–4 · pieza 5 · base 6.\nRoll de muñeca: conserva el ajuste actual.')
+        self.lbl_detect_status.setWordWrap(True)
         self.lbl_detect_status.setStyleSheet("color: #8E7569; font-size: 11px;")
         l_det.addWidget(self.lbl_detect_status)
         v_layout.addWidget(card_detect)
 
         v_layout.addStretch()
-        layout.addWidget(v_panel, stretch=1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(v_panel)
+        scroll.setMinimumWidth(310)
+        layout.addWidget(scroll, stretch=1)
         return tab
 
     # =========================================================================
@@ -955,7 +1027,7 @@ class IndustrialPendantWindow(QMainWindow):
         self.target_x, self.target_y, self.target_z, self.target_pitch = self.kin.get_ee_pose(*angles)
         self.target_roll = self.target_yaw = float(self.servos['Y'])
 
-    def _apply_joint_values(self, values, cancel_trajectory=True):
+    def _apply_joint_values(self, values, cancel_trajectory=True, vision_command=False):
         """Valida el comando completo antes de actualizar estado, visor y hardware.
 
         El modelo conserva decimales; solo los sliders y el protocolo físico
@@ -967,6 +1039,11 @@ class IndustrialPendantWindow(QMainWindow):
                not JOINT_LIMITS[k]['min'] <= v <= JOINT_LIMITS[k]['max']
                for k, v in values.items()):
             return False
+        if not vision_command:
+            self.cancel_vision_operation('Secuencia cancelada por control manual')
+        elif self.is_hardware_connected:
+            if not self.serial_manager or any(self.send_servo_command(k, v) is False for k, v in values.items()):
+                return False
         if cancel_trajectory:
             self._cancel_trajectory()
         self.servos.update({k: float(v) for k, v in values.items()})
@@ -976,7 +1053,8 @@ class IndustrialPendantWindow(QMainWindow):
             slider.setValue(int(round(value)))
             slider.blockSignals(False)
             self.joint_labels[k].setText(f"{value:.1f}°")
-            self.send_servo_command(k, value)
+            if not vision_command or not self.is_hardware_connected:
+                self.send_servo_command(k, value)
         self._sync_cartesian_target()
         self.update_robot_state()
         return True
@@ -1084,6 +1162,7 @@ class IndustrialPendantWindow(QMainWindow):
 
     def animate_trajectory(self, path, roll=None):
         """Reproduce suavemente la trayectoria planificada."""
+        self.cancel_vision_operation('Secuencia cancelada por trayectoria manual')
         self._cancel_trajectory()
         if self._emergency_stopped:
             return
@@ -1138,6 +1217,10 @@ class IndustrialPendantWindow(QMainWindow):
     @pyqtSlot(dict)
     def on_gamepad_telemetry(self, t):
         """Actualiza los indicadores de telemetría sin bloquear el render."""
+        binding = (t.get('agv_slot', -1), t.get('arm_slot', -1))
+        if self._vision_gamepad_binding is not None and binding != self._vision_gamepad_binding:
+            self.cancel_vision_operation('Secuencia cancelada por cambio o desconexión de mandos')
+        self._vision_gamepad_binding = binding
         self._observe_agv('observe_inputs', t)
         m1_conn = t.get("m1_connected", False)
         m2_conn = t.get("m2_connected", False)
@@ -1223,6 +1306,7 @@ class IndustrialPendantWindow(QMainWindow):
         """API de desplazamiento XYZ global; el stick usa on_arm_jog_cmd."""
         if not self._arm_gamepad_ready():
             return
+        self.cancel_vision_operation('Secuencia cancelada por mando del brazo')
         self._cancel_trajectory()
         current = tuple(self.servos[k] for k in ('B', 'H', 'C', 'P'))
         angles = self.kin.inverse_kinematics_jog(current, dx, dy, dz)
@@ -1233,6 +1317,7 @@ class IndustrialPendantWindow(QMainWindow):
     def on_arm_jog_cmd(self, radial_mm, base_deg, dz_mm):
         if not self._arm_gamepad_ready():
             return
+        self.cancel_vision_operation('Secuencia cancelada por mando del brazo')
         self._cancel_trajectory()
         current = tuple(self.servos[k] for k in ('B', 'H', 'C', 'P'))
         angles = self.kin.inverse_kinematics_jog_local(current, radial_mm, base_deg, dz_mm)
@@ -1256,6 +1341,7 @@ class IndustrialPendantWindow(QMainWindow):
         """Actualiza indicadores de autorización maestra."""
         self.arm_authorized = authorized
         if not authorized:
+            self.cancel_vision_operation('Secuencia cancelada: permiso del brazo retirado', all_tasks=True)
             self._cancel_trajectory()
         if authorized:
             self.lbl_m1_auth.setText("[ X ] PERMISO BRAZO: HABILITADO")
@@ -1271,9 +1357,6 @@ class IndustrialPendantWindow(QMainWindow):
     @pyqtSlot()
     def on_vision_pick_requested(self):
         """Ruta disparada por botón A de Mando 1."""
-        self.lbl_m1_pick.setText("[ A ] Pick con Visión: ¡EJECUTANDO!")
-        self.lbl_m1_pick.setStyleSheet("color: #C75F41; font-weight: bold;")
-        QTimer.singleShot(1500, lambda: self.lbl_m1_pick.setText("[ A ] Reservado para visión (sin acción manual)"))
         self.execute_autonomous_pick()
 
     # =========================================================================
@@ -1319,6 +1402,9 @@ class IndustrialPendantWindow(QMainWindow):
 
     def drive_agv(self, v, w, dt=None, vy=0.0, send_hardware=True):
         """Calcula cinemática inversa Mecanum y actualiza odometría, visores y ESP32."""
+        if any((v, vy, w)):
+            self._last_agv_motion_at = time.monotonic()
+            self.cancel_vision_operation('Secuencia cancelada por movimiento del carrito')
         if self._emergency_stopped and (v != 0 or vy != 0 or w != 0):
             return
         now = time.monotonic()
@@ -1444,6 +1530,8 @@ class IndustrialPendantWindow(QMainWindow):
 
     def toggle_hardware_connection(self):
         """Abre o cierra el puerto serie usando el puerto seleccionado en el combo."""
+        self.cancel_vision_operation('Secuencia cancelada por cambio de conexión', all_tasks=True)
+        self._shoulder_feedback = None
         if not self.is_hardware_connected:
             port = self.combo_ports.currentText().strip() if hasattr(self, 'combo_ports') and self.combo_ports.currentText().strip() else SERIAL_PORT
             try:
@@ -1494,12 +1582,14 @@ class IndustrialPendantWindow(QMainWindow):
             return False
         hw_val = self.angle_to_hardware_pwm(motor_id, angle)
         if self.is_hardware_connected and self.serial_manager:
-            self.serial_manager.send_command(motor_id, hw_val)
+            return self.serial_manager.send_command(motor_id, hw_val)
+        return True  # Simulación: no implica confirmación de llegada física.
 
     def toggle_steppers_power(self):
         """Alterna la energización de los motores a pasos para mover el brazo con la mano."""
         if self._emergency_stopped:
             return
+        self.cancel_vision_operation('Secuencia cancelada por cambio de potencia de motores', all_tasks=True)
         self.steppers_energized = not self.steppers_energized
         if self.steppers_energized and self.is_hardware_connected:
             self._sync_shoulder_feedback(self._last_valid_shoulder_angle)
@@ -1520,6 +1610,7 @@ class IndustrialPendantWindow(QMainWindow):
 
     def set_current_as_home(self):
         """Fija la postura física actual del AS5600 como 90.0° y la guarda permanentemente en la flash del ESP32."""
+        self.cancel_vision_operation('Secuencia cancelada por calibración Home', all_tasks=True)
         if self._emergency_stopped:
             return
         self._cancel_trajectory()
@@ -1597,6 +1688,8 @@ class IndustrialPendantWindow(QMainWindow):
                         mag_status = int(fields['M'])
                         valid = fields.get('VALID', '1' if mag_status else '0') == '1'
                         calibrated = fields.get('CALIB', '1') == '1'
+                        self._shoulder_feedback = ShoulderFeedback(calib_deg, target_deg,
+                            valid and -2 <= calib_deg <= 182, calibrated, time.monotonic())
                         self._shoulder_sensor_fault = False
                         if valid and -2 <= calib_deg <= 182:
                             self._last_valid_shoulder_angle = calib_deg
@@ -1618,70 +1711,222 @@ class IndustrialPendantWindow(QMainWindow):
     # VISIÓN ARTIFICIAL Y PICK & PLACE
     # =========================================================================
     def toggle_camera(self):
-        """Inicia o detiene la cámara USB."""
-        if self.camera is None or not self.camera.is_running:
-            try:
-                self.camera = Camera(camera_index=1)
-                self.camera.start()
-                self.btn_toggle_cam.setText("⏹️ Detener Cámara")
-                self.btn_toggle_cam.setObjectName("btn_danger")
-                # Timer para refrescar video en QLabel a 30 FPS
-                self.cam_timer = QTimer(self)
-                self.cam_timer.timeout.connect(self.update_camera_frame)
-                self.cam_timer.start(33)
-            except Exception as e:
-                QMessageBox.critical(self, "Error de Cámara", str(e))
-        else:
-            self.cam_timer.stop()
-            self.camera.stop()
-            self.camera = None
-            self.btn_toggle_cam.setText("▶️ Iniciar Cámara")
-            self.btn_toggle_cam.setObjectName("btn_success")
-            self.lbl_cam_view.setText("Cámara Detenida")
-
-    def update_camera_frame(self):
-        """Procesa y proyecta el frame de OpenCV en QImage sin parpadeos."""
-        if not self.camera:
+        """La captura y OpenCV viven en VisionWorker, no en el hilo de widgets."""
+        if self._vision_worker is not None:
+            self.cancel_vision_operation('Cámara cerrada por el operador', all_tasks=True)
             return
-        frame = self.camera.read()
-        if frame is not None:
-            # Procesar con el tracker de visión
-            processed_frame, blocks = self.tracker.process_frame(frame)
-            # Convertir BGR a RGB
-            rgb_frame = cv2.cvtColor(processed_frame, cv2.COLOR_BGR2RGB)
-            h, w, ch = rgb_frame.shape
-            bytes_per_line = ch * w
-            q_img = QImage(rgb_frame.data, w, h, bytes_per_line, QImage.Format.Format_RGB888)
-            pixmap = QPixmap.fromImage(q_img).scaled(
-                self.lbl_cam_view.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation
-            )
-            self.lbl_cam_view.setPixmap(pixmap)
+        self._start_vision_task('preview')
+
+    @pyqtSlot(QImage)
+    def update_camera_frame(self, image):
+        if image.isNull():
+            self.lbl_cam_view.setText('Sin imagen reciente de la cámara')
+            return
+        self.lbl_cam_view.setPixmap(QPixmap.fromImage(image).scaled(
+            self.lbl_cam_view.size(), Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation))
+
+    def _vision_report(self, text):
+        self.lbl_detect_status.setText(text)
+        self.lbl_m1_pick.setText('[ A ] Visión: ' + text.split('\n')[0][:100])
+        self.statusBar().showMessage(text, 8000)
+
+    def _refresh_vision_controls(self):
+        busy = self._vision_worker is not None or self._vision_pick.active
+        for widget in (self.vision_source, self.vision_width, self.vision_height, self.vision_scene_path,
+                       self.vision_calibration_path, self.vision_columns, self.vision_rows, self.vision_square_mm,
+                       self.vision_pitch, self.vision_clearance, self.vision_lift, self.btn_load_scene,
+                       self.btn_load_camera_calibration, self.btn_vision_calib, self.btn_vision_pick):
+            widget.setEnabled(not busy)
+        self.btn_toggle_cam.setEnabled(not busy or self._vision_mode == 'preview')
+        self.btn_toggle_cam.setText('⏹️ Cerrar cámara' if self._vision_mode == 'preview' else '▶️ Iniciar Cámara')
+        self.btn_vision_photo.setEnabled(self._vision_mode == 'preview' and self._vision_worker is not None)
+        self.btn_vision_cancel.setEnabled(busy)
+
+    def _vision_settings(self):
+        return {'camera_source': parse_camera_source(self.vision_source.text()),
+                'width': self.vision_width.value(), 'height': self.vision_height.value(),
+                'scene_path': self.vision_scene_path.text(),
+                'calibration_path': self.vision_calibration_path.text(),
+                'initial_joints': dict(self.servos), 'hardware': self.is_hardware_connected,
+                'pitch_deg': self.vision_pitch.value(), 'clearance_mm': self.vision_clearance.value(),
+                'lift_mm': self.vision_lift.value(),
+                'obstacles': [{'center': list(o['center']), 'radius': o['radius']} for o in self.col.obstacles]}
+
+    def _start_vision_task(self, mode, settings=None):
+        if self._closing or self._vision_worker is not None or self._vision_pick.active:
+            return False
+        try:
+            settings = self._vision_settings() if settings is None else settings
+            self._vision_generation += 1
+            token = self._vision_generation
+            worker = VisionWorker(mode, settings, self)
+            self._vision_worker, self._vision_mode = worker, mode
+            def current(callback):
+                return lambda value: callback(value) if token == self._vision_generation and not self._closing else None
+            worker.image_ready.connect(current(self.update_camera_frame))
+            worker.status_changed.connect(current(self._vision_report))
+            worker.scan_completed.connect(current(self._accept_vision_pick))
+            worker.calibration_completed.connect(current(self._accept_camera_calibration))
+            worker.photo_saved.connect(current(lambda path: self._vision_report('Foto original guardada: ' + path)))
+            worker.failed.connect(current(lambda message: self._vision_report('Visión: ' + message)))
+            worker.finished.connect(lambda: self._vision_worker_finished(worker))
+            self._refresh_vision_controls()
+            worker.start()
+            return True
+        except Exception as exc:
+            self._vision_worker, self._vision_mode = None, None
+            self._vision_report('Visión: ' + str(exc))
+            self._refresh_vision_controls()
+            return False
+
+    def _vision_worker_finished(self, worker):
+        if self._vision_worker is worker:
+            self._vision_worker, self._vision_mode = None, None
+            self._refresh_vision_controls()
+        worker.deleteLater()
+        if self._closing:
+            QTimer.singleShot(0, self.close)
+        elif self._vision_pending_scan:
+            def resume_if_requested():
+                if self._vision_pending_scan:
+                    self._vision_pending_scan = False
+                    self.execute_autonomous_pick()
+            QTimer.singleShot(0, resume_if_requested)
+
+    def cancel_vision_operation(self, reason='Secuencia cancelada', all_tasks=False):
+        self._vision_pending_scan = False
+        cancelled = self._vision_pick.active
+        if cancelled:
+            self._vision_pick.cancel(reason)
+            self._vision_timer.stop()
+        if self._vision_worker is not None and (all_tasks or self._vision_mode == 'scan'):
+            self._vision_generation += 1  # Resultados ya encolados dejan de ser utilizables.
+            self._vision_worker.requestInterruption()
+            self._vision_mode = 'cancelled'
+            cancelled = True
+        if cancelled:
+            self._vision_report(reason)
+            self._refresh_vision_controls()
+
+    def save_vision_photo(self):
+        if self._vision_worker is not None and self._vision_mode == 'preview':
+            self._vision_worker.request_photo()
+
+    def load_vision_scene(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'Medidas del marco, base y pieza', str(VISION_DIR), 'Escena JSON (*.json)')
+        if path:
+            try:
+                scene = SceneConfig.load(path)
+                self.vision_scene_path.setText(path)
+                missing = scene.missing_geometry()
+                self._vision_report('Escena cargada. ' + ('Falta: ' + '; '.join(missing) if missing else 'Medidas completas.'))
+            except Exception as exc:
+                self._vision_report('Escena inválida: ' + str(exc))
+
+    def load_camera_calibration(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'Calibración de la cámara del teléfono', str(VISION_DIR), 'Calibración JSON (*.json)')
+        if path:
+            try:
+                calibration = CameraCalibration.load(path)
+                self.vision_calibration_path.setText(path)
+                self._accept_camera_calibration(calibration)
+            except Exception as exc:
+                self._vision_report('Calibración inválida: ' + str(exc))
+
+    def _accept_camera_calibration(self, calibration):
+        self.vision_width.setValue(calibration.image_size[0])
+        self.vision_height.setValue(calibration.image_size[1])
+        self._vision_report(f'Calibración cargada: {calibration.image_size[0]}×{calibration.image_size[1]}. '
+                            'Usar la misma cámara, enfoque y orientación del video.')
 
     def start_vision_calibration(self):
-        QMessageBox.information(self, "Calibración", "Modo de calibración 4 puntos activado.")
+        if self._vision_worker is not None or self._vision_pick.active:
+            self._vision_report('Cierra la vista previa antes de calibrar con fotos.')
+            return
+        photos, _ = QFileDialog.getOpenFileNames(self, 'Seleccionar fotos originales del tablero',
+                                               str(VISION_DIR / 'local' / 'fotos'), 'Fotos (*.png *.jpg *.jpeg *.bmp *.tif)')
+        if not photos:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, 'Guardar calibración del teléfono',
+                                            self.vision_calibration_path.text(), 'Calibración JSON (*.json)')
+        if not path:
+            return
+        self.vision_calibration_path.setText(path)
+        settings = {'photos': photos, 'columns': self.vision_columns.value(), 'rows': self.vision_rows.value(),
+                    'square_mm': self.vision_square_mm.value(), 'calibration_path': path}
+        self._start_vision_task('calibrate', settings)
+
+    def _vision_ready_to_pick(self, require_settled=True):
+        if self._closing or self._emergency_stopped or not self.arm_authorized:
+            return 'Se requiere control habilitado y permiso del brazo.'
+        if not self.gamepad_worker.inputs_enabled or self.gamepad_worker._needs_neutral:
+            return 'Suelta botones y centra sticks antes de recoger.'
+        idle_s = max(1.0, self._agv_config.requested.ramp_ms / 1000.0 + .3)
+        if time.monotonic() - self._last_agv_motion_at < idle_s:
+            return 'Deja quieto el carrito al menos un segundo después de la rampa.'
+        if self.is_hardware_connected:
+            if not self.steppers_energized or self._home_calibration_pending:
+                return 'Energiza los motores y termina la calibración Home antes de recoger.'
+            if not self._vision_pick.feedback_fresh(self._shoulder_feedback, time.monotonic()):
+                return 'Falta lectura reciente, válida y calibrada del hombro; el mando manual sigue disponible.'
+            feedback = self._shoulder_feedback
+            if require_settled and (abs(feedback.angle - self.servos['H']) > self._vision_pick.shoulder_tolerance_deg or
+                                    abs(feedback.target - self.servos['H']) > 1.1):
+                return 'Espera a que el hombro alcance la postura actual antes de medir y recoger.'
+        return None
 
     def execute_autonomous_pick(self):
-        """Secuencia de agarre Pick & Place."""
-        target_pos = (180.0, 50.0, 15.0)
-        self.viewport_main.vision_target = target_pos
-        self.viewport_dual.vision_target = target_pos
-
-        # Secuencia en tiempos
-        QTimer.singleShot(500, lambda: self._move_cartesian(180.0, 50.0, 100.0))
-        QTimer.singleShot(1500, lambda: self._move_cartesian(180.0, 50.0, 20.0))
-        QTimer.singleShot(2500, self.toggle_gripper)
-        QTimer.singleShot(3500, lambda: self._move_cartesian(180.0, 50.0, 150.0))
-        QTimer.singleShot(5000, self.go_home)
-
-    def _move_cartesian(self, x, y, z):
-        if self._emergency_stopped:
+        """A: adquirir una observación nueva y planear; nunca usar un destino fijo."""
+        reason = self._vision_ready_to_pick()
+        if reason:
+            self._vision_report(reason)
             return
-        seed = tuple(self.servos[k] for k in ('B', 'H', 'C', 'P'))
-        angles = self.kin.inverse_kinematics_iterative(x, y, z, 0.0, *seed)
-        if angles is not None:
-            self._apply_joint_values(dict(zip(('B', 'H', 'C', 'P'), angles)))
+        if self._vision_mode == 'preview':
+            self.cancel_vision_operation('Cerrando vista previa para medir…', all_tasks=True)
+            self._vision_pending_scan = True
+            return
+        self._cancel_trajectory()
+        if self._start_vision_task('scan'):
+            self._vision_report('Adquiriendo cinco frames estables del marco, base y pieza…')
+
+    def _accept_vision_pick(self, payload):
+        if self._vision_mode != 'scan':
+            return
+        reason = self._vision_ready_to_pick()
+        observation, plan = payload['observation'], payload['plan']
+        age = time.monotonic() - observation.captured_monotonic_s if observation.captured_monotonic_s is not None else float('inf')
+        if reason or payload['hardware'] != self.is_hardware_connected:
+            self._vision_report(reason or 'La conexión cambió durante la medición. Vuelve a pulsar A.')
+            return
+        if (not observation.metric_ready or observation.source != 'camera_frame' or
+                not 0 <= age <= payload['max_age_s'] or
+                any(abs(self.servos[k] - v) > 1e-6 for k, v in plan.initial_joints.items())):
+            self._vision_report('Medición caducada o postura modificada. Vuelve a pulsar A.')
+            return
+        self.viewport_main.vision_target = observation.grasp_point_arm_mm
+        self.viewport_dual.vision_target = observation.grasp_point_arm_mm
+        self._vision_pick.start(plan, time.monotonic(), hardware=self.is_hardware_connected)
+        self._vision_timer.start()
+        self._refresh_vision_controls()
+        self._vision_report(('HARDWARE' if self.is_hardware_connected else 'SIMULACIÓN') +
+                            f': recogida de {tuple(round(v, 1) for v in observation.grasp_point_arm_mm)} mm.')
+
+    def _advance_vision_pick(self):
+        if not self._vision_pick.active:
+            self._vision_timer.stop()
+            return
+        reason = self._vision_ready_to_pick(require_settled=False)
+        if reason or self.is_hardware_connected != self._vision_pick.hardware:
+            self.cancel_vision_operation(reason or 'La conexión cambió durante la recogida.')
+            return
+        self._vision_pick.tick(time.monotonic(),
+                              lambda values: self._apply_joint_values(values, cancel_trajectory=False, vision_command=True),
+                              self._shoulder_feedback)
+        self._vision_report(self._vision_pick.status)
+        if not self._vision_pick.active:
+            self._vision_timer.stop()
+            self._refresh_vision_controls()
 
     def show_controller_diagnostics(self):
         """Muestra el estado detallado de Windows y los mandos XInput."""
@@ -1723,6 +1968,7 @@ class IndustrialPendantWindow(QMainWindow):
 
     def emergency_stop(self):
         """Bloquea el control manual, cancela la ruta y envía STOP al firmware."""
+        self.cancel_vision_operation('E-STOP: visión y recogida canceladas', all_tasks=True)
         self._emergency_stopped = True
         self._agv_direction = None
         self.gamepad_worker.set_inputs_enabled(False)
@@ -1746,11 +1992,20 @@ class IndustrialPendantWindow(QMainWindow):
 
     def closeEvent(self, event):
         """Cierre ordenado y seguro de hilos y conexiones."""
+        if self._closing:
+            if self._vision_worker is not None and self._vision_worker.isRunning():
+                event.ignore()
+            else:
+                event.accept()
+            return
+        self._closing = True
+        self.cancel_vision_operation('Cerrando cámara y tareas de visión…', all_tasks=True)
         self._cancel_trajectory()
         was_recording = self.agv_diagnostics.recording
         self._observe_agv('stop')
         self.agv_diag_timer.stop()
         self.agv_config_timer.stop()
+        self.telemetry_timer.stop()
         if self.gamepad_worker:
             self.gamepad_worker.stop()
         if self.camera:
@@ -1761,4 +2016,8 @@ class IndustrialPendantWindow(QMainWindow):
                     self._agv_sender.configure_diagnostics(self.serial_manager, False)
                 self._agv_sender.stop(self.serial_manager)
             self.serial_manager.close()
-        event.accept()
+        if self._vision_worker is not None and self._vision_worker.isRunning():
+            # Movimiento y conexiones ya cerrados; no destruir un QThread activo.
+            event.ignore()
+        else:
+            event.accept()

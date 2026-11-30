@@ -18,6 +18,7 @@ from config import JOINT_LIMITS, SERVO_CALIBRATION
 from src.core.kinematics import Kinematics
 from src.ui.qt import main_window
 from src.ui.qt.workers import gamepad_worker
+from src.ui.qt.workers import vision_worker
 
 
 class ViewportStub(QWidget):
@@ -50,7 +51,7 @@ def window(app, monkeypatch):
     monkeypatch.setattr(gamepad_worker.GamepadWorker, 'stop', lambda self: None)
     monkeypatch.setattr(main_window.serial.tools.list_ports, 'comports', lambda: [])
     monkeypatch.setattr(main_window, 'SerialManager', Mock(side_effect=AssertionError('No abrir puertos en pruebas')))
-    monkeypatch.setattr(main_window, 'Camera', Mock(side_effect=AssertionError('No abrir cámaras en pruebas')))
+    monkeypatch.setattr(vision_worker, 'Camera', Mock(side_effect=AssertionError('No abrir cámaras en pruebas')))
     monkeypatch.setattr(main_window.QMessageBox, 'warning', Mock())
     result = main_window.IndustrialPendantWindow()
     result.gamepad_worker._needs_neutral = False
@@ -212,7 +213,7 @@ def test_single_pad_swap_restores_authorization(pad):
     assert worker.arm_authorized and auth[-1] is True
 
 
-def test_agv_a_does_not_start_vision_and_releasing_trigger_stops(pad):
+def test_agv_a_requests_vision_once_and_releasing_trigger_still_stops(pad):
     worker, device = pad
     vision, drive = [], []
     worker.vision_pick_requested.connect(lambda: vision.append(True))
@@ -220,10 +221,11 @@ def test_agv_a_does_not_start_vision_and_releasing_trigger_stops(pad):
     device.data[0]['buttons'] = {'A': True}
     device.data[0]['triggers'] = (0,1)
     worker.poll_once()
-    assert not vision and drive[-1][0] == 260
+    assert vision == [True] and drive[-1][0] == 260
     device.data[0]['triggers'] = (0,0)
     worker.poll_once()
     assert drive[-1] == (0,0,0,0,0)
+    assert vision == [True]  # Retener A no repite solicitudes.
     device.slots = ()
     worker.poll_once()
     assert drive[-1] == (0,0,0,0,0)

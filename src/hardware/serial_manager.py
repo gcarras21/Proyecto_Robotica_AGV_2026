@@ -44,6 +44,7 @@ class SerialManager:
                 self.last_sent[motor_id] = angle
             except Exception as e:
                 print(f"[-] Error al escribir en Serial: {e}")
+                return False
             
             # Leer confirmación (opcional, útil para debugging)
             # time.sleep(0.01)

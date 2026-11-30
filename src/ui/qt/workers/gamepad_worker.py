@@ -20,7 +20,7 @@ class GamepadWorker(QThread):
     gripper_toggle_cmd = pyqtSignal()
     go_home_cmd = pyqtSignal()
     arm_auth_changed = pyqtSignal(bool)
-    vision_pick_requested = pyqtSignal()  # Reservada; no se emite en control manual.
+    vision_pick_requested = pyqtSignal()  # A del mando del carrito, una vez por pulsación.
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -112,6 +112,9 @@ class GamepadWorker(QThread):
             if len(active) >= 2 and m1_x and not self.m1_x_prev:
                 self.set_arm_authorized(not self.arm_authorized)
                 self.trigger_vibration(self.arm_slot, 0.7, 0.7, 300)
+
+            if self.agv_slot >= 0 and self.arm_authorized and buttons1.get('A', False) and not self.m1_a_prev:
+                self.vision_pick_requested.emit()
 
             if self.arm_slot >= 0 and self.arm_authorized:
                 if any((lx, ly, ry)) and now - self._last_ik_time >= 0.032:

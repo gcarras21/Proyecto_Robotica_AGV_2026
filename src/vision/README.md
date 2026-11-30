@@ -1,7 +1,8 @@
 # Visión con cámara fija y brazo sobre AGV
 
-Primera implementación independiente de percepción para Balterris, Gabriel y Mich.
-Todo el código, pruebas, plantillas y resultados de este trabajo viven en `src/vision/`.
+Percepción e integración de recogida para Balterris, Gabriel y Mich.
+La percepción, patrones y calibraciones viven en `src/vision/`; su integración autorizada
+con interfaz, mandos y secuencia está en `src/ui/qt/` y `src/controllers/`.
 Se eligieron cámara fija mirando desde arriba y diccionario `DICT_4X4_50`.
 
 | IDs predeterminados | Función |
@@ -25,18 +26,70 @@ respecto al origen donde se monta el brazo, aunque se muevan sus articulaciones.
   Una captura de diagnóstico se cierra al terminar, agotar tiempo o producirse una excepción.
 - Una observación estable requiere cinco frames recientes y distintos, con pieza y chasis
   estables en posición y orientación. Los umbrales son configurables.
-- No envía comandos de motores, servos, garra, serial ni ESP-NOW. `motion_executed` siempre es `false`.
+- La biblioteca de percepción y su CLI no envían comandos de motores ni puertos:
+  `motion_executed: false` describe exclusivamente esa observación/diagnóstico.
+  El controlador de recogida de la interfaz sí ejecuta los comandos cuando se solicita recoger.
 
-**Todavía no está conectado al botón A ni a la secuencia de recogida de la interfaz naranja.**
-Esa conexión requiere editar `src/ui/qt/main_window.py` y probablemente
-`src/ui/qt/workers/gamepad_worker.py`, fuera del alcance autorizado. La secuencia antigua
-`execute_autonomous_pick` usa una posición fija; no debe tomarse como integración de este módulo.
-Tampoco se corrigió aquí el contrato antiguo de retornos entre la UI y `tracker.py`.
+**Integrado con A del mando del carrito y la pestaña Visión de la interfaz naranja.**
+`src/ui/qt/workers/vision_worker.py` captura, detecta, calibra fotos y calcula la ruta en
+un QThread. `src/controllers/vision_pick_controller.py` valida y ejecuta etapas incrementales
+sin Qt, sleeps ni acceso directo a serial. Se eliminó el destino fijo del antiguo Pick & Place.
+La interfaz usa directamente la nueva API, evitando el intercambio erróneo de imagen/detecciones
+del tracker antiguo. No se modifica el contrato de `tracker.py`, que conserva su uso anterior.
 
 El flujo anterior (`tracker.py`, `homography.py`, `calib_matrix.json`) conserva su configuración.
 Su homografía y correcciones empíricas pertenecen a otro montaje y no calibran este flujo.
 `camera.py` conserva `start/stop/read/get_frame`, añade muestras con tiempo y secuencia,
 libera los intentos de apertura fallidos y elimina imágenes antiguas al cerrar o fallar la lectura.
+
+## Uso desde la interfaz naranja y teléfono por USB
+
+1. Conectar el teléfono por USB con el mismo método/programa que exponía el video en la práctica.
+   Tener el cable conectado no garantiza que aparezca una webcam: Windows debe recibir el video
+   mediante el modo webcam o el puente que utilicen. Visual Studio/VS Code ejecuta el código;
+   el transporte de video lo proporciona el teléfono/puente. No se instala uno automáticamente.
+2. Abrir **Visión Artificial** y seleccionar en `Cámara / video` el índice de Windows:
+   `0`, `1`, `2`… Pulsar **Iniciar Cámara** para reconocer el teléfono en la vista previa.
+   La cámara permanece apagada al iniciar la aplicación. También se acepta una URL de video
+   `http://…`, `https://…` o `rtsp://…` si su método USB publica un stream local.
+3. Para las fotos, elegir ancho/alto, mostrar el tablero completo y pulsar **Guardar foto original**
+   en cada pose. Guarda PNG del frame recibido en `src/vision/local/fotos/`, sin anotaciones ni
+   reducir al tamaño de la ventana. Esta resolución puede diferir de la foto de la app del teléfono.
+4. Cerrar la vista previa. Ajustar esquinas interiores y tamaño medido del cuadro y pulsar
+   **Calibrar cámara con fotos**; seleccionar las fotos originales y el JSON de salida.
+   La calibración se ejecuta en segundo plano. Se pueden compartir esos PNG por el chat.
+5. **Cargar medidas del marco/base/pieza** y **Cargar calibración de cámara**. La plantilla
+   incompleta permite diagnosticar IDs, pero no iniciar movimientos con medidas inventadas.
+6. Ajustar pitch de agarre, altura de aproximación y retirada. Son parámetros de planificación,
+   no una calibración física ya comprobada. Se conserva el roll actual de la muñeca.
+7. Dejar quieto el carrito después de su rampa (mínimo 1 s) y pulsar **A del carrito** o
+   **Capturar y recoger**. Si hay vista previa, se cierra y se solicita una captura nueva.
+   Se requieren cinco frames distintos/estables, se cierra la cámara y se valida toda la ruta.
+
+Secuencia: aproximación → abrir garra → descenso vertical → cerrar garra → retirada vertical.
+Termina con la pieza elevada: no inventa un punto de depósito ni ejecuta Home con la pieza.
+No confirma que la pieza haya quedado sujeta, porque no hay sensor de agarre.
+La trayectoria comprueba límites, alcance, continuidad, plano de referencia y obstáculos
+registrados en el modelo; no reconstruye obstáculos desconocidos de la imagen.
+
+En simulación usa la pose del modelo. En hardware exige motores energizados, Home finalizado,
+permiso del brazo y telemetría de hombro reciente, válida y calibrada. El avance espera al
+hombro en cada etapa (tolerancia 3°, consistente con la banda de arranque de 2.5° del firmware).
+No se acumula más ruta si H está retrasado respecto al objetivo anterior. Los comandos se
+limitan a 1° por paso, a intervalos de al menos 80 ms; hay 1 s de asentamiento al finalizar
+cada etapa y una espera máxima de 20 s por su llegada. Base y servos no tienen confirmación
+de posición física: esos tiempos son estimaciones que deben probarse con el montaje real.
+
+Mover el carrito, intervenir con el brazo, retirar permiso con **X**, cambiar conexión/potencia,
+calibrar Home o cancelar descarta la captura y los comandos automáticos pendientes. El mando
+manual conserva su funcionamiento y el ajuste PWM del AGV. **Cancelar secuencia** no garantiza
+frenado instantáneo del destino ya recibido por un actuador; el E-STOP existente sigue disponible.
+Los fallos de visión no envían STOP ni cambian el límite PWM del carrito.
+
+La captura es una medición inicial para una recogida estática; la pieza debe permanecer quieta
+durante la ruta, con el chasis nivelado. Esta versión no hace seguimiento visual continuo
+durante el descenso. Imágenes antiguas, resultados de tareas canceladas, cambios de postura
+y conexión durante la captura se descartan antes de comenzar a mover.
 
 ## 1. Preparar los impresos
 
@@ -180,10 +233,10 @@ que en este brazo corresponde a roll de muñeca. La visión no cambia los cinco 
 B/H/C/P/Y ni G (garra). Lecturas de articulaciones y longitudes entran en la posterior
 planificación/IK, no son necesarias para localizar la pieza respecto al montaje fijo.
 
-La integración deberá ejecutar captura/procesamiento en un worker, transformar el destino
-con la IK existente y comprobar alcance/postura antes de cualquier secuencia física.
-`scan_once` es síncrono y **no se llama desde el hilo de la UI o el bucle del mando**.
-No añadir a este módulo comandos de movimiento ni esperas que frenen el control manual.
+La integración ejecuta captura/procesamiento y planificación en `VisionWorker`, usa la IK
+existente y ejecuta un comando incremental por tick de UI. `scan_once` sigue siendo síncrono
+y **no se llama desde el hilo de la UI o el bucle del mando**. La percepción conserva su
+independencia de motores y serial; el controlador decide los movimientos y la capa hardware los envía.
 Los tiempos de frame son de recepción monotónica del lector, no sincronización de exposición
 del sensor; la latencia real de cámara y enlace debe medirse en la prueba física.
 
@@ -191,6 +244,7 @@ del sensor; la latencia real de cámara y enlace debe medirse en la prueba físi
 
 ```powershell
 python -B -m pytest src/vision/tests -q -p no:cacheprovider --basetemp=src/vision/.test-tmp
+python -B -m pytest tests/test_vision_integration.py tests/test_manual_control.py tests/test_serial_telemetry.py -q -p no:cacheprovider
 ```
 
 Las pruebas usan geometría sintética conocida, detección real de ArUco en imágenes renderizadas,
@@ -202,3 +256,6 @@ verificación del error físico con regla en varios puntos de la pista.
 Fuentes de las convenciones y APIs: [calibración de cámara de OpenCV](https://legacy-docs.opencv.org/4.x/d4/d94/tutorial_camera_calibration.html),
 [solvePnP y transformaciones de pose](https://legacy-docs.opencv.org/4.x/d5/d1f/calib3d_solvePnP.html),
 [detección y esquinas de ArUco](https://legacy-docs.opencv.org/4.x/d5/dae/tutorial_aruco_detection.html).
+Las URL de video usan los tiempos de apertura/lectura del backend FFmpeg descritos en
+[propiedades de VideoCapture](https://legacy-docs.opencv.org/4.x/d4/d15/group__videoio__flags__base.html);
+la disponibilidad del video USB depende del puente del teléfono instalado en Windows.

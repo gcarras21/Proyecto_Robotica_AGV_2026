@@ -1,7 +1,8 @@
 # Control manual del brazo: mando y coordenadas
 
-Esta guía describe el control manual. La visión y Pick & Place quedan fuera
-de esta revisión; el botón A del mando asignado al AGV no inicia visión.
+Esta guía describe el control manual. En la interfaz naranja, **A del mando del
+AGV solicita capturar y recoger con visión**. Requiere calibración y medidas
+completas; el flujo está explicado en [la guía de visión](src/vision/README.md).
 
 ## Ejecutar y elegir la interfaz
 
@@ -90,7 +91,7 @@ un mando o intercambiar roles. PyQt6 también lo exige después de E-STOP.
 | Stick derecho horizontal | Desplazamiento lateral hacia ese lado, sin girar |
 | Stick derecho vertical | Sin acción; no avanza ni retrocede |
 | X | Alternar permiso del mando del brazo |
-| A | Reservado para visión; sin acción en este flujo manual |
+| A | En la interfaz naranja, solicitar una captura nueva y recogida con visión, una vez por pulsación |
 
 En **main_qt.py**, la conducción física ya usa PC USB → Maestro_ESPNow →
 ESP-NOW → AGV_ESPNow (ESP32 del carrito). Este último controla cuatro motores y

@@ -9,7 +9,7 @@ import cv2
 
 from .aruco_pipeline import ArucoVision, SceneConfig
 from .calibration import CameraCalibration, CalibrationError, calibrate_photos
-from .camera import Camera
+from .camera import Camera, parse_camera_source
 from .patterns import generate_patterns
 from .session import VisionSession
 
@@ -75,7 +75,7 @@ def build_parser():
             command.add_argument('--output', type=Path, default=LOCAL_DIR / 'observacion.json')
             command.add_argument('--annotated', type=Path, default=LOCAL_DIR / 'observacion.png')
         else:
-            command.add_argument('--camera', type=int, default=0)
+            command.add_argument('--camera', type=parse_camera_source, default=0)
             command.add_argument('--width', type=int)
             command.add_argument('--height', type=int)
         if name == 'scan':

@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Balterris | Integrar vision ArUco con mando A e interfaz Qt y recogida validada por etapas | `src/ui/qt/main_window.py`, `src/ui/qt/workers/gamepad_worker.py`, `src/ui/qt/workers/vision_worker.py`, `src/controllers/vision_pick_controller.py`, `src/vision/README.md`, `src/vision/session.py`, `tests/test_vision_integration.py`, `tests/test_manual_control.py`, `src/hardware/serial_manager.py`, `tests/test_serial_telemetry.py`, `src/vision/camera.py`, `src/vision/__main__.py`, `CONTROL_MANUAL.md`, `src/vision/calibration.py` | 2026-11-30 |
 | Gabriel | Subir sesiones de diagnosticos_agv a GitHub | `.gitignore` | 2026-11-30 |
 | David | Implementar y probar corrección por peso y límite PWM del AGV | `PLAN_CORRECCION_PESO.md`, `PRUEBA_PWM_AGV.md`, `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino`, `codigos esp32 temporales/AGV_ESPNow/agv_diagnostics.h`, `codigos esp32 temporales/AGV_ESPNow/agv_drive_pwm.h`, `src/hardware/agv_link.py`, `src/rover/differential_drive.py`, `src/diagnostics/agv_diagnostics.py`, `src/ui/qt/main_window.py`, `src/ui/qt/widgets/agv_diagnostics_panel.py`, `tests/test_agv_pwm.py`, `tests/test_agv_firmware.py`, `tests/firmware/test_agv_pwm.cpp`, `tests/firmware/test_agv_diagnostics.cpp`, `tests/test_manual_control.py` | 2026-11-30 |
 | Balterris | Publicar solo el plan de correccion por peso; implementacion pendiente | `PLAN_CORRECCION_PESO.md` | 2026-11-30 |

@@ -108,11 +108,14 @@ def calibrate_observations(observations: Sequence[np.ndarray], image_size, colum
         'opencv': cv2.__version__, 'physical_accuracy_verified': False})
 
 
-def calibrate_photos(paths, columns=9, rows=6, square_mm=20.0, min_views=8, max_rms_px=2.0):
+def calibrate_photos(paths, columns=9, rows=6, square_mm=20.0, min_views=8, max_rms_px=2.0,
+                     cancel_requested=None):
     model = checkerboard_points(columns, rows, square_mm)
     accepted, rejected, observations = [], {}, []
     image_size = None
     for path in paths:
+        if cancel_requested is not None and cancel_requested():
+            raise CalibrationError('Calibración cancelada')
         path = Path(path)
         # imdecode funciona con nombres de archivo Unicode en Windows.
         try:
@@ -145,6 +148,8 @@ def calibrate_photos(paths, columns=9, rows=6, square_mm=20.0, min_views=8, max_
         accepted.append(str(path))
     if image_size is None:
         raise CalibrationError('No se detectó el tablero en ninguna foto')
+    if cancel_requested is not None and cancel_requested():
+        raise CalibrationError('Calibración cancelada')
     result = calibrate_observations(observations, image_size, columns, rows, square_mm, min_views, max_rms_px)
     result.details.update(accepted_images=accepted, rejected_images=rejected)
     return result

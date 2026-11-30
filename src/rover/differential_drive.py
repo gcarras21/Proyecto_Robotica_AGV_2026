@@ -65,10 +65,11 @@ class DifferentialDriveBase:
         # Normalizar theta a [-pi, pi]
         self.pose.theta = math.atan2(math.sin(self.pose.theta), math.cos(self.pose.theta))
 
-        # Delimitar dentro de la pista de 1m x 1m (márgenes de seguridad para el chasis)
-        arena_limit = 420.0 # mm desde el centro para chasis de 240x180
-        self.pose.x = max(-arena_limit, min(arena_limit, self.pose.x))
-        self.pose.y = max(-arena_limit, min(arena_limit, self.pose.y))
+        # Delimitar dentro de la pista oficial de 2.0 m x 2.0 m (con margen para maniobras)
+        x_min, x_max = -500.0, 2500.0
+        y_min, y_max = -500.0, 2500.0
+        self.pose.x = max(x_min, min(x_max, self.pose.x))
+        self.pose.y = max(y_min, min(y_max, self.pose.y))
         return self.pose
 
     def inverse_kinematics(self, target_v: float, target_w: float) -> Tuple[float, float]:
@@ -136,9 +137,10 @@ class DifferentialDriveBase:
         self.pose.theta += omega * dt
         self.pose.theta = math.atan2(math.sin(self.pose.theta), math.cos(self.pose.theta))
 
-        arena_limit = 420.0
-        self.pose.x = max(-arena_limit, min(arena_limit, self.pose.x))
-        self.pose.y = max(-arena_limit, min(arena_limit, self.pose.y))
+        x_min, x_max = -500.0, 2500.0
+        y_min, y_max = -500.0, 2500.0
+        self.pose.x = max(x_min, min(x_max, self.pose.x))
+        self.pose.y = max(y_min, min(y_max, self.pose.y))
         return self.pose
 
     def reset_odometry(self, x: float = 0.0, y: float = 0.0, theta_rad: float = 0.0):

@@ -54,10 +54,13 @@ const int PIN_RR_IN1 = 21;
 const int PIN_RR_IN2 = 22;
 const int PIN_ENC_RR = 35;
 
-// Banderas rápidas por si alguna rueda/strafe queda invertida por montaje
-// Ruedas derechas (FR y RR) invertidas para compensar el montaje simétrico (espejo 180°)
-#define INV_FL false
-#define INV_FR true
+// Banderas de polaridad calibradas según prueba física en banco:
+// FL estaba en reversa -> INV_FL true (ahora gira al frente)
+// FR estaba en reversa -> INV_FR false (ahora gira al frente)
+// RL giraba al frente  -> INV_RL false (se mantiene al frente)
+// RR giraba al frente  -> INV_RR true  (se mantiene al frente)
+#define INV_FL true
+#define INV_FR false
 #define INV_RL false
 #define INV_RR true
 #define MECANUM_INVERT_STRAFE false

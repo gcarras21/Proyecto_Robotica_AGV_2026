@@ -25,20 +25,20 @@ class GLRobotViewport(QOpenGLWidget):
         self.setMinimumSize(400, 400)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
-        # Parámetros de Cámara Orbital
-        self.camera_dist = 1400.0  # mm
+        # Parámetros de Cámara Orbital enfocada en el centro de la pista de 2x2m (1000, 1000)
+        self.camera_dist = 3200.0  # mm
         self.camera_yaw = 45.0     # grados
-        self.camera_pitch = 30.0   # grados
-        self.camera_target = np.array([0.0, 0.0, 120.0], dtype=np.float32)
+        self.camera_pitch = 38.0   # grados
+        self.camera_target = np.array([1000.0, 1000.0, 100.0], dtype=np.float32)
 
         # Control del ratón
         self.last_mouse_pos = QPoint()
         self.mouse_mode = None  # 'rotate' o 'pan'
 
-        # Estados de Simulación
-        self.agv_x = 0.0
-        self.agv_y = 0.0
-        self.agv_theta = 0.0 # radianes
+        # Estados de Simulación (inicia en Zona de Despliegue: 250, 250, 90°)
+        self.agv_x = 250.0
+        self.agv_y = 250.0
+        self.agv_theta = math.pi / 2.0 # radianes
         self.agv_trail = []  # Lista de (x, y)
 
         # Puntos y matrices del brazo robótico (del módulo de cinemática)
@@ -178,57 +178,99 @@ class GLRobotViewport(QOpenGLWidget):
     # DIBUJO DE ELEMENTOS EN 3D (OPENGL)
     # =========================================================================
     def _draw_arena(self):
-        """Dibuja la pista de 1m x 1m con cuadrícula y muros perimetrales."""
+        """Dibuja la pista oficial de 2m x 2m (IMEC4410) con cuadrícula, muros, bloques B1-B3 y Gate-1."""
         gl.glDisable(gl.GL_LIGHTING)
 
-        # 1. Cuadrícula del piso (intervalos de 100 mm de -500 a +500)
+        # 1. Cuadrícula del piso de 2000 x 2000 mm (intervalos de 250 mm)
         gl.glLineWidth(1.0)
-        gl.glColor4f(0.24, 0.20, 0.18, 0.5) # Warm grid
+        gl.glColor4f(0.24, 0.20, 0.18, 0.5)
         gl.glBegin(gl.GL_LINES)
-        for i in range(-500, 501, 100):
-            # Líneas Y
-            gl.glVertex3f(float(i), -500.0, 0.0)
-            gl.glVertex3f(float(i), 500.0, 0.0)
-            # Líneas X
-            gl.glVertex3f(-500.0, float(i), 0.0)
-            gl.glVertex3f(500.0, float(i), 0.0)
+        for i in range(0, 2001, 250):
+            # Líneas Y (constante X)
+            gl.glVertex3f(float(i), 0.0, 0.0)
+            gl.glVertex3f(float(i), 2000.0, 0.0)
+            # Líneas X (constante Y)
+            gl.glVertex3f(0.0, float(i), 0.0)
+            gl.glVertex3f(2000.0, float(i), 0.0)
         gl.glEnd()
 
-        # 2. Ejes principales en el centro (X=0, Y=0)
-        gl.glLineWidth(2.0)
-        gl.glColor4f(0.42, 0.32, 0.26, 0.8)
+        # 2. Ejes principales y marcas de 500 mm
+        gl.glLineWidth(1.8)
+        gl.glColor4f(0.42, 0.32, 0.26, 0.7)
         gl.glBegin(gl.GL_LINES)
-        gl.glVertex3f(-500.0, 0.0, 0.1)
-        gl.glVertex3f(500.0, 0.0, 0.1)
-        gl.glVertex3f(0.0, -500.0, 0.1)
-        gl.glVertex3f(0.0, 500.0, 0.1)
+        for i in range(500, 2000, 500):
+            gl.glVertex3f(float(i), 0.0, 0.1)
+            gl.glVertex3f(float(i), 2000.0, 0.1)
+            gl.glVertex3f(0.0, float(i), 0.1)
+            gl.glVertex3f(2000.0, float(i), 0.1)
         gl.glEnd()
 
-        # 3. Muros delimitadores de la arena (Paredes de altura 45 mm)
+        # 3. Muros perimetrales oficiales (altura 150 mm)
         gl.glEnable(gl.GL_LIGHTING)
         gl.glColor4f(0.18, 0.15, 0.14, 0.4) # Muros translúcidos
-        h_wall = 45.0
-        # Dibujar 4 paredes
-        self._draw_quad_wall(-500, -500, 500, -500, h_wall)
-        self._draw_quad_wall(500, -500, 500, 500, h_wall)
-        self._draw_quad_wall(500, 500, -500, 500, h_wall)
-        self._draw_quad_wall(-500, 500, -500, -500, h_wall)
+        h_wall = 150.0
+        self._draw_quad_wall(0, 0, 2000, 0, h_wall)
+        self._draw_quad_wall(2000, 0, 2000, 2000, h_wall)
+        self._draw_quad_wall(2000, 2000, 0, 2000, h_wall)
+        self._draw_quad_wall(0, 2000, 0, 0, h_wall)
 
-        # Marco perimetral brillante en borde superior e inferior
+        # Marco perimetral superior naranja brillante
         gl.glDisable(gl.GL_LIGHTING)
         gl.glLineWidth(2.5)
-        gl.glColor3f(1.0, 0.48, 0.0) # #FF7A00 Aesthetic Orange
+        gl.glColor3f(1.0, 0.48, 0.0) # #FF7A00
         gl.glBegin(gl.GL_LINE_LOOP)
-        gl.glVertex3f(-500.0, -500.0, h_wall)
-        gl.glVertex3f(500.0, -500.0, h_wall)
-        gl.glVertex3f(500.0, 500.0, h_wall)
-        gl.glVertex3f(-500.0, 500.0, h_wall)
+        gl.glVertex3f(0.0, 0.0, h_wall)
+        gl.glVertex3f(2000.0, 0.0, h_wall)
+        gl.glVertex3f(2000.0, 2000.0, h_wall)
+        gl.glVertex3f(0.0, 2000.0, h_wall)
         gl.glEnd()
 
-        # Eje de referencia en la esquina (-470, -470, 5)
-        self._draw_axes(-470, -470, 5, length=80.0)
+        # 4. Bloques oficiales de mampostería (Navy Blue Anáhuac #1B2A4A, altura 150 mm)
+        gl.glEnable(gl.GL_LIGHTING)
+        gl.glColor4f(0.106, 0.165, 0.290, 0.95) # #1B2A4A
+        # B1: [550..1050, 450..1150] (500x700x150 mm)
+        self._draw_solid_box_bounds(550, 1050, 450, 1150, 0, 150)
+        # B2: [550..1350, 1550..2000] (800x450x150 mm)
+        self._draw_solid_box_bounds(550, 1350, 1550, 2000, 0, 150)
+        # B3: [1500..2000, 550..1050] (500x500x150 mm)
+        self._draw_solid_box_bounds(1500, 2000, 550, 1050, 0, 150)
+
+        # 5. GATE-1: Pórtico amarillo en [0..550, 1030..1070] (Z_clear = 310 mm, lintel 310..350)
+        gl.glColor4f(0.918, 0.702, 0.031, 0.95) # #EAB308
+        self._draw_solid_box_bounds(0, 550, 1030, 1070, 310, 350)
+
+        # 6. Zonas de Despliegue (Verde) y Extracción (Roja) en el piso
+        gl.glDisable(gl.GL_LIGHTING)
+        gl.glColor4f(0.086, 0.639, 0.290, 0.4) # Verde despliegue
+        self._draw_floor_quad(100, 100, 400, 400, 0.2)
+        gl.glColor4f(0.863, 0.149, 0.149, 0.4) # Rojo extracción
+        self._draw_floor_quad(1600, 100, 1900, 400, 0.2)
+
+        # Eje de referencia en el origen (0, 0, 5)
+        self._draw_axes(20, 20, 5, length=120.0)
 
         gl.glEnable(gl.GL_LIGHTING)
+
+    def _draw_floor_quad(self, x0, y0, x1, y1, z):
+        gl.glBegin(gl.GL_QUADS)
+        gl.glVertex3f(float(x0), float(y0), float(z))
+        gl.glVertex3f(float(x1), float(y0), float(z))
+        gl.glVertex3f(float(x1), float(y1), float(z))
+        gl.glVertex3f(float(x0), float(y1), float(z))
+        gl.glEnd()
+
+    def _draw_solid_box_bounds(self, x0, x1, y0, y1, z0, z1):
+        """Dibuja una caja 3D sólida dadas sus coordenadas mínimas y máximas."""
+        cx = (x0 + x1) / 2.0
+        cy = (y0 + y1) / 2.0
+        cz = (z0 + z1) / 2.0
+        dx = x1 - x0
+        dy = y1 - y0
+        dz = z1 - z0
+        gl.glPushMatrix()
+        gl.glTranslatef(cx, cy, cz)
+        self._draw_box(dx, dy, dz)
+        gl.glPopMatrix()
 
     def _draw_quad_wall(self, x1, y1, x2, y2, h):
         gl.glBegin(gl.GL_QUADS)

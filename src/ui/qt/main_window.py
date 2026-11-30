@@ -1240,10 +1240,10 @@ class IndustrialPendantWindow(QMainWindow):
             self._send_agv_hardware(v, vy, w)
 
     def reset_agv_odometry(self):
-        """Reinicia la pose a (0, 0, 0)."""
-        self.rover.pose.x = 0.0
-        self.rover.pose.y = 0.0
-        self.rover.pose.theta = 0.0
+        """Reinicia la pose a la Zona de Despliegue oficial IMEC4410 (250, 250, 90°)."""
+        self.rover.pose.x = 250.0
+        self.rover.pose.y = 250.0
+        self.rover.pose.theta = math.pi / 2.0
         self.viewport_main.agv_trail.clear()
         self.viewport_dual.agv_trail.clear()
         if hasattr(self, 'arena_2d'):

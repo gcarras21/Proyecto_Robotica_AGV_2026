@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Corregir polaridad 4 ruedas Mecanum y actualizar pista oficial 2x2m con bloques B1-B3 y Gate-1 | `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino`, `src/rover/differential_drive.py`, `src/ui/qt/widgets/arena_2d_widget.py`, `src/ui/qt/widgets/gl_viewport.py`, `src/ui/qt/main_window.py` | 2026-11-29 |
 | Gabriel | Diagnóstico individual de ruedas y verificación de tracción | `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino` | 2026-11-29 |
 | Gabriel | Ajuste controles mando estilo carreras y polaridad ruedas Mecanum | `src/ui/qt/workers/gamepad_worker.py`, `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino` | 2026-11-29 |
 | Gabriel | Implementar AGV_ESPNow 4 ruedas Mecanum con puente UART2 RX/TX hacia Brazo y control omnidireccional | `codigos esp32 temporales/AGV_ESPNow/espnow_protocol.h`, `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino`, `codigos esp32 temporales/Maestro_ESPNow/Maestro_ESPNow.ino`, `src/rover/differential_drive.py`, `src/ui/qt/workers/gamepad_worker.py`, `src/ui/qt/widgets/arena_2d_widget.py`, `src/ui/qt/main_window.py`, `tests/run_tests.py`, `tests/test_manual_control.py` | 2026-11-29 |

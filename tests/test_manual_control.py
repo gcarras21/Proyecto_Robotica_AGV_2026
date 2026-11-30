@@ -1,10 +1,15 @@
 """Control manual: widgets Qt reales, XInput y transporte físico simulados."""
 import math
 import os
+import sys
 from types import SimpleNamespace, MethodType
 from unittest.mock import Mock, call
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
 
 import pytest
 from PyQt6.QtWidgets import QApplication, QWidget, QPushButton
@@ -492,4 +497,8 @@ def test_agv_worker_drives_one_omni_update_and_disconnect_stops(window, pad):
     window.serial_manager.send_raw.reset_mock()
     window.toggle_hardware_connection()
     window.serial_manager.send_raw.assert_called_once_with('AGV:STOP\n')
+
+
+if __name__ == '__main__':
+    pytest.main([__file__])
 

@@ -1,4 +1,10 @@
+import os
+import sys
 import pytest
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
 
 from src.hardware.joint_calibration import joint_to_hardware, joint_from_hardware
 from src.hardware.serial_manager import SerialManager
@@ -42,3 +48,7 @@ def test_raw_rearm_invalidates_cached_shoulder_target():
     manager.send_raw('REARM_H')
     manager.send_command('H', 100)
     assert manager.arduino.writes == [b'H:100\n', b'REARM_H\n', b'H:100\n']
+
+
+if __name__ == '__main__':
+    pytest.main([__file__])

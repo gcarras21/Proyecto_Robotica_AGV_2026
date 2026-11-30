@@ -49,6 +49,10 @@ class Camera:
             if self.current_frame is not None:
                 return self.current_frame.copy()
             return None
+
+    def read(self):
+        """Compatibilidad con API de captura estándar (alias de get_frame)."""
+        return self.get_frame()
             
     def stop(self):
         self.is_running = False

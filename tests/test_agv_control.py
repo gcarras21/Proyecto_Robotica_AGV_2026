@@ -1,6 +1,12 @@
 """Mezcla Mecanum y transporte de órdenes, sin abrir puertos ni mover motores."""
+import os
+import sys
 import math
 from unittest.mock import Mock
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
 
 import pytest
 
@@ -101,3 +107,7 @@ def test_sender_heartbeats_keep_drive_alive_and_retry_failed_usb(sender):
     assert link.stop(transport)
     transport.send_raw.assert_called_with('AGV:STOP\n')
     assert link.last_command is None
+
+
+if __name__ == '__main__':
+    pytest.main([__file__])

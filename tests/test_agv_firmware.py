@@ -1,9 +1,14 @@
 """Compila y ejecuta el control C++ que usa el receptor, y lo compara con Python."""
 import importlib.util
 import os
+import sys
 from pathlib import Path
 import shutil
 import subprocess
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
 
 import pytest
 
@@ -33,3 +38,7 @@ def test_cpp_mecanum_control_matches_simulation(tmp_path):
         vx, vy, w, *actual = map(float, row)
         expected = mix_mecanum_percent(vx, vy, w)
         assert actual == pytest.approx([expected[name] for name in WHEEL_ORDER], abs=2e-5)
+
+
+if __name__ == '__main__':
+    pytest.main([__file__])

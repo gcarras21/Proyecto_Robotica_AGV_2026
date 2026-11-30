@@ -1,7 +1,13 @@
 """Regresiones de IK y continuidad, sin comunicación ni robot físico."""
+import os
+import sys
 import itertools
 import math
 import random
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
 
 import numpy as np
 import pytest
@@ -134,3 +140,7 @@ def test_local_jog_uses_current_heading_and_stops_at_base_limits(kin):
     assert actual == pytest.approx((pose[0],pose[1]+0.1,*pose[2:]), abs=1e-5)
     assert kin.inverse_kinematics_jog_local((179.5,90,0,90),0,1.5,0)[0] == 180
     assert kin.inverse_kinematics_jog_local((-179.5,90,0,90),0,-1.5,0)[0] == -180
+
+
+if __name__ == '__main__':
+    pytest.main([__file__])

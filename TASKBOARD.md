@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Subir sesiones de diagnosticos_agv a GitHub | `.gitignore` | 2026-11-30 |
 | David | Implementar y probar corrección por peso y límite PWM del AGV | `PLAN_CORRECCION_PESO.md`, `PRUEBA_PWM_AGV.md`, `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino`, `codigos esp32 temporales/AGV_ESPNow/agv_diagnostics.h`, `codigos esp32 temporales/AGV_ESPNow/agv_drive_pwm.h`, `src/hardware/agv_link.py`, `src/rover/differential_drive.py`, `src/diagnostics/agv_diagnostics.py`, `src/ui/qt/main_window.py`, `src/ui/qt/widgets/agv_diagnostics_panel.py`, `tests/test_agv_pwm.py`, `tests/test_agv_firmware.py`, `tests/firmware/test_agv_pwm.cpp`, `tests/firmware/test_agv_diagnostics.cpp`, `tests/test_manual_control.py` | 2026-11-30 |
 | Balterris | Publicar solo el plan de correccion por peso; implementacion pendiente | `PLAN_CORRECCION_PESO.md` | 2026-11-30 |
 | David | Verificar sincronización de GitHub al aclarar la instalación de dependencias | `README.md` | 2026-11-29 |

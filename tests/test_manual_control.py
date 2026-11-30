@@ -499,6 +499,47 @@ def test_agv_worker_drives_one_omni_update_and_disconnect_stops(window, pad):
     window.serial_manager.send_raw.assert_called_once_with('AGV:STOP\n')
 
 
+def test_diagnostic_start_and_finish_do_not_gate_or_stop_control(window, tmp_path, monkeypatch):
+    from src.diagnostics.agv_diagnostics import AGVDiagnostics
+    from src.diagnostics import agv_diagnostics
+    monkeypatch.setattr(agv_diagnostics, 'plot_session', lambda *args: None)
+    window.agv_diagnostics = AGVDiagnostics(tmp_path)
+    before = (window.gamepad_worker.inputs_enabled, window.gamepad_worker._needs_neutral,
+              window.arm_authorized, window._emergency_stopped, dict(window.servos))
+    window.serial_manager.send_raw.reset_mock()
+    window.start_agv_diagnostics()
+    window.serial_manager.send_raw.assert_called_once_with('AGV:DIAG:1\n')
+    window.drive_agv(260, 0)
+    assert window.serial_manager.send_raw.call_args.args[0].startswith('AGV:D:100,0,0,')
+    window.finish_agv_diagnostics()
+    window.serial_manager.send_raw.assert_called_with('AGV:DIAG:0\n')
+    commands = [c.args[0] for c in window.serial_manager.send_raw.call_args_list]
+    assert 'STOP\n' not in commands and 'AGV:STOP\n' not in commands and 'AGV:D:0,0,0\n' not in commands
+    assert before == (window.gamepad_worker.inputs_enabled, window.gamepad_worker._needs_neutral,
+                      window.arm_authorized, window._emergency_stopped, window.servos)
+    window.agv_diagnostics.writer.join(timeout=5)
+    assert window.agv_diagnostics.writer.finished.is_set()
+
+
+def test_broken_diagnostic_cannot_prevent_wheel_command(window, monkeypatch):
+    monkeypatch.setattr(window.agv_diagnostics, 'observe_intent', Mock(side_effect=RuntimeError('fallo de registro')))
+    monkeypatch.setattr(window.agv_diagnostics, 'observe_send', Mock(side_effect=RuntimeError('disco lleno')))
+    window.drive_agv(260, 0)
+    window.serial_manager.send_raw.assert_called_with('AGV:D:100,0,0\n')
+    assert not window._emergency_stopped and window.gamepad_worker.inputs_enabled
+
+
+def test_diagnostic_panel_clears_stale_readings(window, monkeypatch):
+    diag = window.agv_diagnostics
+    diag.feed_line('TEL:AGV:PWM:120,-120,120,-120:RPM:50,-50,50,-50')
+    window.agv_diag_panel.refresh(diag)
+    assert window.agv_diag_panel.table.item(0, 3).text() == '50.0'
+    diag.latest_at -= 2
+    window.agv_diag_panel.refresh(diag)
+    assert window.agv_diag_panel.table.item(0, 3).text() == '—'
+    assert window.gamepad_worker.inputs_enabled
+
+
 if __name__ == '__main__':
     pytest.main([__file__])
 

@@ -19,6 +19,8 @@
 #include <math.h>
 #include "espnow_protocol.h"
 #include "mecanum_control.h"
+#include "agv_diagnostics.h"
+#include <esp_system.h>
 
 // ==============================================================================
 // CONFIGURACIÓN DE TRANSPORTE ESP-NOW Y UART2 (RX=16, TX=17)
@@ -122,6 +124,13 @@ float cmdWPct  = 0.0f;
 unsigned long lastDriveCmdMillis = 0;
 unsigned long lastControlMillis  = 0;
 unsigned long lastTelMillis      = 0;
+
+// Diagnóstico opcional: solo observa; no decide ni altera el movimiento.
+agv_diagnostics::Observer driveObserver;
+agv_diagnostics::Snapshot diagnosticSnapshot;
+int diagnosticPart = 3;
+uint32_t lastDiagnosticPartMs = 0, diagnosticTxFailed = 0;
+uint8_t bootResetReason = 0;
 
 // ==============================================================================
 // VARIABLES DE TRANSPORTE ESP-NOW + UART2
@@ -230,6 +239,7 @@ void updateWheelsAndEncoders() {
 
   if (wheelTest.expired(now, WHEEL_TEST_TIMEOUT_MS)) {
     brakeAllWheels();
+    driveObserver.command(0, 0, 0, 0, agv_diagnostics::kWheelTest);
     return;
   }
 
@@ -243,6 +253,7 @@ void updateWheelsAndEncoders() {
   }
   if (anyActive && (now - lastDriveCmdMillis >= COMMAND_TIMEOUT_MS)) {
     brakeAllWheels();
+    driveObserver.command(driveObserver.commandId, 0, 0, 0, agv_diagnostics::kExistingLinkStop);
     return;
   }
 
@@ -353,14 +364,14 @@ bool isDuplicatePacket(const espnow_proto::Packet &pkt, unsigned long nowMs) {
   return false;
 }
 
-void sendToMaster(const String &line, uint8_t msgType = espnow_proto::kMsgRespLine) {
+bool sendToMaster(const String &line, uint8_t msgType = espnow_proto::kMsgRespLine) {
   espnow_proto::Packet pkt = espnow_proto::makePacket(
       espnow_proto::kNodeAgv,
       USE_UNICAST_MAC ? espnow_proto::kNodeMaster : espnow_proto::kNodeBroadcast,
       msgType,
       ++espNowTxSeq,
       line.c_str());
-  esp_now_send(kEspNowPeerMac, reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt));
+  return esp_now_send(kEspNowPeerMac, reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt)) == ESP_OK;
 }
 
 void processAgvOrBridgeLine(String &cmd) {
@@ -370,6 +381,7 @@ void processAgvOrBridgeLine(String &cmd) {
   // 1. Paro total: frena chasis Y reenvía STOP al Brazo por Serial2
   if (cmd == "STOP") {
     brakeAllWheels();
+    driveObserver.command(0, 0, 0, 0, agv_diagnostics::kManualStop);
     Serial2.println("STOP");
     sendToMaster("OK:AGV:STOP");
     return;
@@ -378,6 +390,7 @@ void processAgvOrBridgeLine(String &cmd) {
   // 2. Comandos propios del AGV
   if (cmd == "AGV:STOP") {
     brakeAllWheels();
+    driveObserver.command(0, 0, 0, 0, agv_diagnostics::kManualStop);
     sendToMaster("OK:AGV:STOP");
     return;
   }
@@ -388,9 +401,16 @@ void processAgvOrBridgeLine(String &cmd) {
   }
 
   if (cmd == "AGV:INFO") {
-    sendToMaster("OK:AGV:INFO:FW=2026-11-29-M2:ORDER=FL,FR,RL,RR:INV=" +
+    sendToMaster("OK:AGV:INFO:FW=2026-11-29-D1:CPR=20:ORDER=FL,FR,RL,RR:INV=" +
                  String(INV_FL) + "," + String(INV_FR) + "," + String(INV_RL) + "," + String(INV_RR));
     return;
+  }
+
+  if (cmd == "AGV:DIAG:1" || cmd == "AGV:DIAG:0") {
+    driveObserver.enable(cmd.endsWith("1"));
+    diagnosticPart = 3;
+    sendToMaster(String("OK:AGV:DIAG:") + (driveObserver.enabled ? "1" : "0") + ":FW=2026-11-29-D1:CPR=20");
+    return; // Solo telemetría: no llama a freno, PWM ni setHolonomicTargets.
   }
 
   if (cmd == "AGV:RESET_ENC") {
@@ -400,21 +420,25 @@ void processAgvOrBridgeLine(String &cmd) {
       prevPulses[i]  = 0;
     }
     interrupts();
+    driveObserver.baselineValid = false;
     sendToMaster("OK:AGV:ENC_RESET");
     return;
   }
 
-  // Comando de conducción holonómica: AGV:D:<vxPct>,<vyPct>,<wPct>
+  // AGV:D:<vxPct>,<vyPct>,<wPct>[,<idHost>] (id opcional, solo correlación).
   if (cmd.startsWith("AGV:D:")) {
     String args = cmd.substring(6);
     int c1 = args.indexOf(',');
     int c2 = args.indexOf(',', c1 + 1);
+    int c3 = args.indexOf(',', c2 + 1);
     if (c1 > 0 && c2 > c1) {
       float vx = args.substring(0, c1).toFloat();
       float vy = args.substring(c1 + 1, c2).toFloat();
-      float w  = args.substring(c2 + 1).toFloat();
+      float w  = (c3 > c2 ? args.substring(c2 + 1, c3) : args.substring(c2 + 1)).toFloat();
       if (isfinite(vx) && isfinite(vy) && isfinite(w)) {
         setHolonomicTargets(vx, vy, w);
+        uint32_t id = c3 > c2 ? (uint32_t)strtoul(args.substring(c3 + 1).c_str(), nullptr, 10) : 0;
+        driveObserver.command(id, cmdVxPct, cmdVyPct, cmdWPct);
       }
     }
     return;
@@ -438,6 +462,7 @@ void processAgvOrBridgeLine(String &cmd) {
       lastDriveCmdMillis = millis();
       wheelTest.start(idx, val, lastDriveCmdMillis);
       wheelTest.apply(setWheelSigned);
+      driveObserver.command(0, 0, 0, 0, agv_diagnostics::kWheelTest);
       sendToMaster("OK:AGV:WHEEL_TEST:" + target + "=" + String(val));
     }
     return;
@@ -448,6 +473,7 @@ void processAgvOrBridgeLine(String &cmd) {
 }
 
 void setup() {
+  bootResetReason = (uint8_t)esp_reset_reason();
   Serial.begin(115200);
   usbSerialBuf.reserve(espnow_proto::kMaxPayload + 16);
   armUartBuf.reserve(espnow_proto::kMaxPayload + 16);
@@ -554,5 +580,26 @@ void loop() {
     tel += String((int)roundf(wheelRpm[W_FL])) + "," + String((int)roundf(wheelRpm[W_FR])) + "," +
            String((int)roundf(wheelRpm[W_RL])) + "," + String((int)roundf(wheelRpm[W_RR]));
     sendToMaster(tel, espnow_proto::kMsgTelLine);
+    if (driveObserver.enabled) {
+      uint32_t counts[NUM_WHEELS];
+      noInterrupts();
+      for (uint8_t i = 0; i < NUM_WHEELS; ++i) counts[i] = (uint32_t)wheelPulses[i];
+      interrupts();
+      diagnosticSnapshot = driveObserver.capture(nowMs, counts, targetPct, appliedPwm, trimPwm,
+          PULSOS_POR_VUELTA, nowMs - lastDriveCmdMillis, espNowRxQueue.dropped(), diagnosticTxFailed, bootResetReason);
+      diagnosticPart = 0;
+    }
+  }
+
+  // Espaciar las partes sin delay ni esperas de respuesta; control se procesa primero.
+  if (driveObserver.enabled && diagnosticPart < 3 && nowMs - lastDiagnosticPartMs >= 8) {
+    char line[espnow_proto::kMaxPayload];
+    if (agv_diagnostics::format(diagnosticSnapshot, diagnosticPart, line, sizeof(line))) {
+      if (!sendToMaster(String(line), espnow_proto::kMsgTelLine)) ++diagnosticTxFailed;
+    } else {
+      ++diagnosticTxFailed;
+    }
+    ++diagnosticPart;
+    lastDiagnosticPartMs = nowMs;
   }
 }

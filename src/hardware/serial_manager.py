@@ -7,6 +7,7 @@ class SerialManager:
         self.baudrate = baudrate
         self.arduino = None
         self.last_sent = {}
+        self._rx_pending = bytearray()
         self._connect()
 
     def _connect(self):
@@ -35,12 +36,8 @@ class SerialManager:
             return True # Ya se envió este valor, evitamos saturar
             
         if self.arduino and self.arduino.is_open:
-            try:
-                if self.arduino.in_waiting > 256:
-                    self.arduino.reset_input_buffer()
-            except Exception:
-                pass
-                
+            # La telemetría pendiente pertenece al consumidor de lectura. No
+            # descartarla al mover el brazo: perdería muestras del AGV en pista.
             comando = f"{motor_id}:{angle}\n"
             try:
                 self.arduino.write(comando.encode('utf-8'))
@@ -79,12 +76,17 @@ class SerialManager:
         return False
 
     def read_incoming_lines(self):
-        """Lee todas las líneas de telemetría o respuesta disponibles sin bloquear."""
+        """Consume solo bytes ya disponibles; conserva tramas parciales sin readline."""
         lines = []
         if self.arduino and self.arduino.is_open:
             try:
-                while self.arduino.in_waiting > 0:
-                    line = self.arduino.readline().decode('utf-8', errors='ignore').strip()
+                available = self.arduino.in_waiting
+                if available:
+                    self._rx_pending.extend(self.arduino.read(available))
+                while b'\n' in self._rx_pending:
+                    raw, _, rest = self._rx_pending.partition(b'\n')
+                    self._rx_pending = bytearray(rest)
+                    line = raw.decode('utf-8', errors='replace').strip()
                     if line:
                         lines.append(line)
             except Exception:

@@ -25,3 +25,6 @@ build/
 
 # Local Agent Backups
 backups/
+
+# Mediciones de pista locales (CSV, marcas y reportes; no se publican)
+diagnosticos_agv/

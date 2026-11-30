@@ -116,13 +116,14 @@ envía `AGV:STOP` antes de desconectar/cerrar y exige neutro al conectar hardwar
    `main_qt.py` para cargar el mapeo actualizado. A y X mantienen sus funciones.
 2. Cerrar la conexión hardware de la aplicación y cargar al **ESP32 del AGV**
    `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino`, con `espnow_protocol.h`
-   y `mecanum_control.h` en su misma carpeta. Este cambio no requiere cargar
+   y `mecanum_control.h` en su misma carpeta; la versión de diagnóstico añade
+   también `agv_diagnostics.h`. Este cambio no requiere cargar
    firmware del brazo ni cambiar el Maestro que ya usa este protocolo.
 3. Primero comprobar las ruedas individualmente con el chasis levantado y
    apoyado de forma estable, las ruedas libres y el brazo recogido. Usar el
    Monitor Serial a **115200**, con fin de línea, del AGV o del Maestro USB.
    La aplicación debe estar desconectada/cerrada para no interferir con la prueba.
-4. Enviar `AGV:INFO`: debe responder `FW=2026-11-29-M2`. Enviar **un comando por
+4. Enviar `AGV:INFO`: la versión actual responde `FW=2026-11-29-D1`. Enviar **un comando por
    vez** de la siguiente tabla; cada uno produce un pulso de 750 ms y se detiene
    solo. `AGV:STOP` lo termina antes. Identificar el frente del chasis y observar
    cuál rueda gira y si su sentido impulsaría el vehículo hacia el frente.

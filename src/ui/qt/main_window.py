@@ -17,13 +17,14 @@ from PyQt6.QtWidgets import (
     QDoubleSpinBox, QComboBox, QSplitter, QTableWidget, QTableWidgetItem,
     QHeaderView, QMessageBox, QFrame, QScrollArea
 )
-from PyQt6.QtCore import Qt, QTimer, pyqtSlot
-from PyQt6.QtGui import QColor, QFont, QPixmap, QImage, QPainter, QPen
+from PyQt6.QtCore import Qt, QTimer, pyqtSlot, QUrl
+from PyQt6.QtGui import QColor, QFont, QPixmap, QImage, QPainter, QPen, QDesktopServices
 
 # Importar estilos y componentes Qt
 from src.ui.qt.styles.tokyo_night import TOKYO_NIGHT_QSS, PALETTE
 from src.ui.qt.widgets.gl_viewport import GLRobotViewport
 from src.ui.qt.widgets.arena_2d_widget import AGVArena2DWidget
+from src.ui.qt.widgets.agv_diagnostics_panel import AGVDiagnosticsPanel
 from src.ui.qt.workers.gamepad_worker import GamepadWorker
 
 # Importar motores del proyecto existente (100% reutilizados)
@@ -33,6 +34,7 @@ from src.core.path_planner import RRT
 from src.rover.differential_drive import DifferentialDriveBase
 from src.hardware.serial_manager import SerialManager
 from src.hardware.agv_link import AGVCommandSender
+from src.diagnostics.agv_diagnostics import AGVDiagnostics
 from src.hardware.joint_calibration import joint_to_hardware, joint_from_hardware
 import serial.tools.list_ports
 from src.vision.camera import Camera
@@ -94,6 +96,11 @@ class IndustrialPendantWindow(QMainWindow):
         self._last_valid_shoulder_angle = None
         self._home_calibration_pending = False
         self._agv_sender = AGVCommandSender()
+        self.agv_diagnostics = AGVDiagnostics(settings={
+            'wheel_radius_mm': ROVER_WHEEL_RADIUS, 'track_gauge_mm': ROVER_TRACK_GAUGE,
+            'wheelbase_mm': ROVER_WHEELBASE, 'nominal_wheel_speed_mm_s': ROVER_MAX_LINEAR_SPEED})
+        self._agv_diag_error = ''
+        self._last_agv_diag_request = float('-inf')
         self._last_agv_update_ts = None
         self._trajectory_path = []
         self._trajectory_timer = QTimer(self)
@@ -123,6 +130,9 @@ class IndustrialPendantWindow(QMainWindow):
         # 3. CONSTRUCCIÓN DE LA INTERFAZ
         # =====================================================================
         self._init_ui()
+        self.agv_diag_timer = QTimer(self)
+        self.agv_diag_timer.timeout.connect(self._refresh_agv_diagnostics)
+        self.agv_diag_timer.start(250)
 
         # Actualizar cinemática inicial en el visor 3D y posicionar AGV en DEPLOY (250, 250, 90°)
         self.update_robot_state()
@@ -833,7 +843,7 @@ class IndustrialPendantWindow(QMainWindow):
 
         self.lbl_agv_hw_tel = QLabel("Hardware AGV: esperando telemetría...")
         self.lbl_agv_hw_tel.setStyleSheet("font-family: monospace; font-size: 11px; color: #BDB76B;")
-        l_odom.addWidget(self.lbl_agv_hw_tel)
+        self.lbl_agv_hw_tel.setWordWrap(True)
         l_odom.addWidget(self.lbl_agv_hw_tel)
 
         btn_reset_odom = QPushButton("🔄 Resetear a Zona DEPLOY (250, 250, 90°)")
@@ -868,9 +878,19 @@ class IndustrialPendantWindow(QMainWindow):
         grid.addWidget(btn_bwd, 2, 1)
 
         p_layout.addWidget(grp_drive)
+        self.agv_diag_panel = AGVDiagnosticsPanel()
+        self.agv_diag_panel.start_requested.connect(self.start_agv_diagnostics)
+        self.agv_diag_panel.finish_requested.connect(self.finish_agv_diagnostics)
+        self.agv_diag_panel.marker_requested.connect(lambda text: self._observe_agv('mark', text))
+        self.agv_diag_panel.folder_requested.connect(self.open_agv_diagnostic_folder)
+        p_layout.addWidget(self.agv_diag_panel)
         p_layout.addStretch()
 
-        layout.addWidget(panel, stretch=1)
+        panel_scroll = QScrollArea()
+        panel_scroll.setWidgetResizable(True)
+        panel_scroll.setMinimumWidth(440)
+        panel_scroll.setWidget(panel)
+        layout.addWidget(panel_scroll, stretch=1)
         return tab
 
     # =========================================================================
@@ -1068,6 +1088,7 @@ class IndustrialPendantWindow(QMainWindow):
     @pyqtSlot(dict)
     def on_gamepad_telemetry(self, t):
         """Actualiza los indicadores de telemetría sin bloquear el render."""
+        self._observe_agv('observe_inputs', t)
         m1_conn = t.get("m1_connected", False)
         m2_conn = t.get("m2_connected", False)
         slot1 = t.get("agv_slot", -1)
@@ -1207,7 +1228,8 @@ class IndustrialPendantWindow(QMainWindow):
             return
         if self._emergency_stopped and percentages != (0, 0, 0):
             return
-        self._agv_sender.send(self.serial_manager, percentages)
+        self._agv_sender.send(self.serial_manager, percentages, diagnostics=self.agv_diagnostics.recording)
+        self._observe_agv('observe_send', self._agv_sender.last_attempt)
 
     def drive_agv(self, v, w, dt=None, vy=0.0, send_hardware=True):
         """Calcula cinemática inversa Mecanum y actualiza odometría, visores y ESP32."""
@@ -1219,6 +1241,7 @@ class IndustrialPendantWindow(QMainWindow):
                   max(0.0, min(0.05, now - self._last_agv_update_ts)))
         self._last_agv_update_ts = now
         command = self.rover.command_holonomic(v, vy, w, ROVER_MAX_LINEAR_SPEED)
+        self._observe_agv('observe_intent', v, vy, w, command.percentages)
         wheels = command.wheel_speeds
         pose = self.rover.update_odometry_holonomic(
             wheels['FL'], wheels['FR'], wheels['RL'], wheels['RR'], dt=dt
@@ -1258,6 +1281,43 @@ class IndustrialPendantWindow(QMainWindow):
             self.lbl_agv_pos.setText("Posición: X=250.0 mm | Y=250.0 mm | θ=90.0°")
         self.drive_agv(0.0, 0.0, dt=0.0, send_hardware=False)
         self._last_agv_update_ts = None
+
+    def _observe_agv(self, method, *args):
+        """Un error del observador no debe interrumpir ninguna orden del control."""
+        try:
+            return getattr(self.agv_diagnostics, method)(*args)
+        except Exception as exc:
+            self._agv_diag_error = f'{type(exc).__name__}: {exc}'
+            return None
+
+    def start_agv_diagnostics(self):
+        try:
+            self.agv_diagnostics.start()
+            self._agv_diag_error = ''
+            self._last_agv_diag_request = float('-inf')
+        except Exception as exc:
+            self._agv_diag_error = str(exc)
+        self._refresh_agv_diagnostics()
+
+    def finish_agv_diagnostics(self):
+        self._observe_agv('stop')
+        if self.is_hardware_connected and self.serial_manager:
+            self._agv_sender.configure_diagnostics(self.serial_manager, False)
+        self.agv_diag_panel.refresh(self.agv_diagnostics, self._agv_diag_error)
+
+    def _refresh_agv_diagnostics(self):
+        now = time.monotonic()
+        last = self.agv_diagnostics.last_extended_at
+        # Reintentar la petición de telemetría perdida; jamás condiciona el mando.
+        if (self.agv_diagnostics.recording and self.is_hardware_connected and self.serial_manager and
+                (last is None or now - last > 1.0) and now - self._last_agv_diag_request >= 2.0):
+            self._last_agv_diag_request = now
+            self._agv_sender.configure_diagnostics(self.serial_manager, True)
+        self.agv_diag_panel.refresh(self.agv_diagnostics, self._agv_diag_error)
+
+    def open_agv_diagnostic_folder(self):
+        if self.agv_diagnostics.writer:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.agv_diagnostics.writer.folder)))
 
     # =========================================================================
     # COMUNICACIÓN SERIAL HARDWARE (ESP32 / ARDUINO)
@@ -1402,6 +1462,7 @@ class IndustrialPendantWindow(QMainWindow):
         if self.is_hardware_connected and self.serial_manager:
             lines = self.serial_manager.read_incoming_lines()
             for line in lines:
+                self._observe_agv('feed_line', line)
                 if line.startswith('OK:HOME_SAVED_NVS:') and self._home_calibration_pending:
                     self._home_calibration_pending = False
                     self._last_valid_shoulder_angle = 90.0
@@ -1413,7 +1474,7 @@ class IndustrialPendantWindow(QMainWindow):
                     self.statusBar().showMessage(f"ESP32 confirmó inversión de motor/encoder: {line.split('=',1)[1]}")
                     continue
                 if line.startswith('TEL:AGV:'):
-                    if hasattr(self, 'lbl_agv_hw_tel'):
+                    if hasattr(self, 'lbl_agv_hw_tel') and not line.startswith('TEL:AGV:D2:'):
                         self.lbl_agv_hw_tel.setText(f"HW AGV: {line[8:]}")
                     continue
                 if line.startswith('ERR:'):
@@ -1580,12 +1641,17 @@ class IndustrialPendantWindow(QMainWindow):
     def closeEvent(self, event):
         """Cierre ordenado y seguro de hilos y conexiones."""
         self._cancel_trajectory()
+        was_recording = self.agv_diagnostics.recording
+        self._observe_agv('stop')
+        self.agv_diag_timer.stop()
         if self.gamepad_worker:
             self.gamepad_worker.stop()
         if self.camera:
             self.camera.stop()
         if self.serial_manager:
             if self.is_hardware_connected:
+                if was_recording:
+                    self._agv_sender.configure_diagnostics(self.serial_manager, False)
                 self._agv_sender.stop(self.serial_manager)
             self.serial_manager.close()
         event.accept()

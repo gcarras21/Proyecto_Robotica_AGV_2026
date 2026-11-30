@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Ajustar pines del brazo, lazo cerrado AS5600 en base con 1/8 pasos y persistencia de Home en JSON y NVS | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino`, `calibracion_brazo.json`, `src/ui/qt/main_window.py` | 2026-11-30 |
 | Balterris | Registrar marcador real de la pieza ID11 de lado negro aproximado 22 mm | `src/vision/profiles/tablero_490x470_6x6.json`, `src/vision/profiles/README.md`, `src/vision/profiles/calibracion_ajedrez_9x6_20mm_A4.svg` | 2026-11-30 |
 | Balterris | Verificar nueva foto con deteccion completa de los cinco ArUco del tablero | `src/vision/profiles/tablero_490x470_6x6.json`, `src/vision/profiles/README.md` | 2026-11-30 |
 | Balterris | Configurar tablero real de 49x47 cm con ArUco 6x6 de 5 cm y origen en marcador 4 | `src/vision/profiles/tablero_490x470_6x6.json`, `src/vision/profiles/README.md`, `src/vision/patterns.py`, `src/vision/__main__.py`, `src/vision/tests/test_patterns.py`, `src/vision/profiles/aruco_4_6x6_50mm_A4.svg` | 2026-11-30 |

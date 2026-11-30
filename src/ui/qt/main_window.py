@@ -1609,18 +1609,47 @@ class IndustrialPendantWindow(QMainWindow):
         self._apply_joint_values({'H': new_val})
 
     def set_current_as_home(self):
-        """Fija la postura física actual del AS5600 como 90.0° y la guarda permanentemente en la flash del ESP32."""
+        """Fija la postura física actual del Hombro (90.0°) y Base (0.0°) como Home en NVS y JSON."""
         self.cancel_vision_operation('Secuencia cancelada por calibración Home', all_tasks=True)
         if self._emergency_stopped:
             return
         self._cancel_trajectory()
         if not self.is_hardware_connected or not self.serial_manager:
-            self.statusBar().showMessage("Conecta el ESP32 para calibrar el sensor del hombro.")
+            self.statusBar().showMessage("Conecta el ESP32 para calibrar el sensor del hombro y base.")
             return
         self.gamepad_worker.set_inputs_enabled(False)
         self._home_calibration_pending = bool(self.serial_manager.send_raw("SET_HOME\n"))
         self.gamepad_worker.set_inputs_enabled(True)
-        self.statusBar().showMessage("Esperando confirmación del ESP32 para guardar Home; motores sin energización automática.")
+        self.statusBar().showMessage("Esperando confirmación del ESP32 para guardar Home de Base y Hombro en NVS y JSON.")
+
+    def save_home_calibration_to_json(self, h_offset=None, b_offset=None):
+        """Persiste los offsets de Home del Hombro y de la Base en calibracion_brazo.json."""
+        try:
+            root_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            json_path = os.path.join(root_dir, 'calibracion_brazo.json')
+            data = {}
+            if os.path.exists(json_path):
+                with open(json_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+            if 'home_calibration' not in data:
+                data['home_calibration'] = {
+                    'base_zero_deg': 0.0,
+                    'hombro_zero_deg': 90.0,
+                    'base_offset_raw': 0.0,
+                    'hombro_offset_raw': 0.0,
+                    'is_calibrated': False
+                }
+            if h_offset is not None:
+                data['home_calibration']['hombro_offset_raw'] = round(float(h_offset), 2)
+            if b_offset is not None:
+                data['home_calibration']['base_offset_raw'] = round(float(b_offset), 2)
+            data['home_calibration']['is_calibrated'] = True
+            with open(json_path, 'w', encoding='utf-8') as f:
+                json.dump(data, f, indent=4)
+            return True
+        except Exception as e:
+            print(f"Error al guardar calibracion_brazo.json: {e}")
+            return False
 
     def _sync_shoulder_feedback(self, angle):
         limits = JOINT_LIMITS['H']
@@ -1659,12 +1688,29 @@ class IndustrialPendantWindow(QMainWindow):
                     self._agv_config.receive(AGVDriveConfig(sample['applied_limit_pct'], sample['ramp_ms'],
                                                            bool(sample['encoder_correction'])), sample['boot_id'])
                     self._refresh_agv_config_status()
-                if line.startswith('OK:HOME_SAVED_NVS:') and self._home_calibration_pending:
+                if (line.startswith('OK:HOME_SAVED_NVS:') or line.startswith('OK:HOME_BASE_SAVED_NVS:') or line.startswith('OK:HOME_HOMBRO_SAVED_NVS:')) and self._home_calibration_pending:
                     self._home_calibration_pending = False
                     self._last_valid_shoulder_angle = 90.0
                     self._shoulder_sensor_fault = False
                     self._sync_shoulder_feedback(90.0)
-                    self.statusBar().showMessage("Home del hombro confirmado y guardado por el ESP32.")
+
+                    # Parsear offsets para guardar en calibracion_brazo.json
+                    h_off, b_off = None, None
+                    for token in line.split(':'):
+                        if token.startswith('H_OFF='):
+                            try: h_off = float(token.split('=')[1])
+                            except Exception: pass
+                        elif token.startswith('B_OFF='):
+                            try: b_off = float(token.split('=')[1])
+                            except Exception: pass
+                        elif line.startswith('OK:HOME_BASE_SAVED_NVS:') and token.startswith('OFFSET='):
+                            try: b_off = float(token.split('=')[1])
+                            except Exception: pass
+                        elif line.startswith('OK:HOME_HOMBRO_SAVED_NVS:') and token.startswith('OFFSET='):
+                            try: h_off = float(token.split('=')[1])
+                            except Exception: pass
+                    self.save_home_calibration_to_json(h_offset=h_off, b_offset=b_off)
+                    self.statusBar().showMessage("Home de Hombro (90°) y Base (0°) confirmado y guardado en calibracion_brazo.json.")
                     continue
                 if line.startswith('OK:INVERT_DIR='):
                     self.statusBar().showMessage(f"ESP32 confirmó inversión de motor/encoder: {line.split('=',1)[1]}")
@@ -1679,7 +1725,7 @@ class IndustrialPendantWindow(QMainWindow):
                     self.statusBar().showMessage(f"ESP32: {line}")
                     continue
                 if line.startswith("TEL:H:"):
-                    # Formato: TEL:H:<calibDeg>:T:<targetDeg>:M:<magStatus>
+                    # Formato: TEL:H:<calibDeg>:T:<targetDeg>:M:<magStatus>:...:B:<baseDeg>:...
                     try:
                         parts = line.split(":")
                         fields = dict(zip(parts[1::2], parts[2::2]))
@@ -1695,12 +1741,23 @@ class IndustrialPendantWindow(QMainWindow):
                             self._last_valid_shoulder_angle = calib_deg
                         mag_str = {0: 'SIN IMÁN', 1: 'OK', 2: 'DÉBIL', 3: 'FUERTE'}.get(mag_status, 'DESCONOCIDO')
                         color = '#2EAE4E' if valid and mag_status == 1 else ('#D7B465' if valid else '#C74B32')
+
+                        base_info = ""
+                        if 'B' in fields:
+                            try:
+                                base_deg = float(fields['B'])
+                                mag_b = int(fields.get('MB', '0'))
+                                mag_str_b = {0: 'SIN IMÁN', 1: 'OK', 2: 'DÉBIL', 3: 'FUERTE'}.get(mag_b, 'DESCONOCIDO')
+                                base_info = f" | Base: {base_deg:.1f}° [{mag_str_b}]"
+                            except Exception:
+                                pass
+
                         if valid:
-                            text = f"Hombro Real: {calib_deg:.1f}° | Objetivo: {target_deg:.1f}° | Imán: {mag_str}"
+                            text = f"Hombro Real: {calib_deg:.1f}° | Objetivo: {target_deg:.1f}° | Imán: {mag_str}{base_info}"
                             if not calibrated:
                                 text += "\nFalta calibrar Home (90°)."
                         else:
-                            text = f"Hombro Real: {calib_deg:.1f}° | Respaldo abierto | Imán: {mag_str}"
+                            text = f"Hombro Real: {calib_deg:.1f}° | Respaldo abierto | Imán: {mag_str}{base_info}"
                         if hasattr(self, 'lbl_as5600_status'):
                             self.lbl_as5600_status.setText(text)
                             self.lbl_as5600_status.setStyleSheet(f"font-family: monospace; font-size: 11px; color: {color}; font-weight: bold;")

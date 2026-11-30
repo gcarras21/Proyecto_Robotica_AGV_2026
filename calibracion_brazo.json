@@ -10,12 +10,19 @@
         "open_deg": 120
     },
     "stepper_steps_per_deg": {
-        "base": 26.6667,
-        "hombro": 26.6667
+        "base": 13.3333,
+        "hombro": 13.3333
     },
     "stepper_microstepping": {
-        "base": "16x",
-        "hombro": "16x"
+        "base": "8x",
+        "hombro": "8x"
+    },
+    "home_calibration": {
+        "base_zero_deg": 0.0,
+        "hombro_zero_deg": 90.0,
+        "base_offset_raw": 0.0,
+        "hombro_offset_raw": 0.0,
+        "is_calibrated": true
     },
     "encoder_inverted": {
         "base": false,

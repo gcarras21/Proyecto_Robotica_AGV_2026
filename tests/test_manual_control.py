@@ -598,6 +598,40 @@ def test_gripper_toggle_calibrated_range_and_button_a(window):
     assert window.gripper_closed_deg == 160.0
 
 
+def test_gripper_jog_continuous_control_l1_r1(window, pad):
+    worker, device = pad
+    # Inicialmente en 160
+    window.set_gripper_deg(160)
+    assert window.servos['G'] == 160.0
+
+    # L1 (LB) decrece ángulo/PWM (abrir continuo)
+    window.on_arm_gripper_jog(-2.0)
+    assert window.servos['G'] == 158.0
+    assert "Abriendo" in window.lbl_m2_gripper.text()
+
+    # R1 (RB) incrementa ángulo/PWM (cerrar continuo)
+    window.on_arm_gripper_jog(2.0)
+    assert window.servos['G'] == 160.0
+    assert "Cerrando" in window.lbl_m2_gripper.text()
+
+    # Verificar emisión desde gamepad_worker con botones LEFT_SHOULDER y RIGHT_SHOULDER
+    received = []
+    worker.gripper_jog_cmd.connect(received.append)
+
+    # Presionar LEFT_SHOULDER (L1) en mando 2
+    device.data[1]['buttons'] = {'LEFT_SHOULDER': True}
+    worker._last_gripper_jog_time = 0.0
+    worker.poll_once()
+    assert -2.0 in received
+
+    # Presionar RIGHT_SHOULDER (R1) en mando 2
+    received.clear()
+    device.data[1]['buttons'] = {'RIGHT_SHOULDER': True}
+    worker._last_gripper_jog_time = 0.0
+    worker.poll_once()
+    assert 2.0 in received
+
+
 if __name__ == '__main__':
     pytest.main([__file__])
 

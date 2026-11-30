@@ -18,6 +18,7 @@ class GamepadWorker(QThread):
     arm_jog_cmd = pyqtSignal(float, float, float)  # radio mm, base grados, Z mm
     arm_wrist_cmd = pyqtSignal(int, int)
     gripper_toggle_cmd = pyqtSignal()
+    gripper_jog_cmd = pyqtSignal(float)
     go_home_cmd = pyqtSignal()
     arm_auth_changed = pyqtSignal(bool)
     vision_pick_requested = pyqtSignal()  # A del mando del carrito, una vez por pulsación.
@@ -34,7 +35,7 @@ class GamepadWorker(QThread):
         self._binding = None
         self.m1_x_prev = self.m1_a_prev = False
         self.m2_x_prev = self.m2_a_prev = False
-        self._last_ik_time = self._last_dpad_time = 0.0
+        self._last_ik_time = self._last_dpad_time = self._last_gripper_jog_time = 0.0
         self._vibrating_slots = {}
 
     @staticmethod
@@ -132,6 +133,13 @@ class GamepadWorker(QThread):
                     if dp or dr:
                         self._last_dpad_time = now
                         self.arm_wrist_cmd.emit(dp, dr)
+                if now - self._last_gripper_jog_time >= 0.035:
+                    # L1 / LB: Abre pinza (- ángulo hacia 35°) | R1 / RB: Cierra pinza (+ ángulo hacia 160°)
+                    dg = (2.0 if buttons2.get('RIGHT_SHOULDER') else 0.0) - (2.0 if buttons2.get('LEFT_SHOULDER') else 0.0)
+                    if dg != 0.0:
+                        self._last_gripper_jog_time = now
+                        self.gripper_jog_cmd.emit(dg)
+
                 if buttons2.get('A', False) and not self.m2_a_prev:
                     self.gripper_toggle_cmd.emit()
                 if buttons2.get('X', False) and not self.m2_x_prev:

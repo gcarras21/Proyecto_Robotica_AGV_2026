@@ -148,6 +148,7 @@ class IndustrialPendantWindow(QMainWindow):
         self.gamepad_worker.arm_jog_cmd.connect(self.on_arm_jog_cmd)
         self.gamepad_worker.arm_wrist_cmd.connect(self.on_arm_wrist_cmd)
         self.gamepad_worker.gripper_toggle_cmd.connect(self.on_arm_gripper_cmd)
+        self.gamepad_worker.gripper_jog_cmd.connect(self.on_arm_gripper_jog)
         self.gamepad_worker.go_home_cmd.connect(self.on_arm_home_cmd)
         self.gamepad_worker.arm_auth_changed.connect(self.on_arm_auth_changed)
         self.gamepad_worker.vision_pick_requested.connect(self.on_vision_pick_requested)
@@ -772,7 +773,8 @@ class IndustrialPendantWindow(QMainWindow):
         l_m2.addWidget(self.lbl_m2_dpad)
 
         h_m2_btns = QHBoxLayout()
-        self.lbl_m2_gripper = QLabel(f"[ A ] Garra: Cerrada ({int(self.gripper_closed_deg)}°)")
+        self.lbl_m2_gripper = QLabel(f"[ L1/R1 | A ] Garra: Cerrada ({int(self.gripper_closed_deg)}°)")
+        self.lbl_m2_gripper.setToolTip("L1 (LB): Abrir continuo | R1 (RB): Cerrar continuo | A: Alternar rápido")
         self.lbl_m2_gripper.setStyleSheet("color: #C74B32; font-size: 11px; font-weight: bold;")
         h_m2_btns.addWidget(self.lbl_m2_gripper)
 
@@ -1481,6 +1483,25 @@ class IndustrialPendantWindow(QMainWindow):
     def on_arm_gripper_cmd(self):
         if self._arm_gamepad_ready():
             self.toggle_gripper()
+
+    @pyqtSlot(float)
+    def on_arm_gripper_jog(self, delta):
+        """Apertura (L1/LB) y cierre (R1/RB) continuo de la garra."""
+        if not self._arm_gamepad_ready():
+            return
+        curr = float(self.servos.get('G', GRIPPER_CLOSED_DEG))
+        limits = JOINT_LIMITS.get('G', {'min': 0, 'max': 180})
+        new_val = max(float(limits['min']), min(float(limits['max']), curr + delta))
+        if abs(new_val - curr) < 0.1:
+            return
+        if not self._apply_joint_values({'G': new_val}, cancel_trajectory=False):
+            return
+        if hasattr(self, 'lbl_m2_gripper'):
+            estado = "Cerrando" if delta > 0 else "Abriendo"
+            col = "#C74B32" if delta > 0 else "#2EAE4E"
+            self.lbl_m2_gripper.setText(f"[ L1/R1 ] Garra: {estado} ({int(round(new_val))}°)")
+            self.lbl_m2_gripper.setStyleSheet(f"color: {col}; font-weight: bold;")
+        self.update_robot_state()
 
     @pyqtSlot()
     def on_arm_home_cmd(self):

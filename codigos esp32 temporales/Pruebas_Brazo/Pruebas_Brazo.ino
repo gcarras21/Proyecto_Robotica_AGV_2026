@@ -10,6 +10,7 @@
 #include <Wire.h>
 #include <ESP32Servo.h>
 #include <Preferences.h>
+#include <esp_system.h>
 #include "shoulder_feedback.h"
 #include "espnow_protocol.h"
 
@@ -163,6 +164,22 @@ Servo servoCodo;
 Servo servoPitch;
 Servo servoRoll;
 Servo servoGripper;
+
+// Rampa suave de velocidad (Slew Rate anti-picos de corriente)
+float servoSpeedDegPerSec = 75.0f; // Velocidad angular máxima por defecto (°/s)
+int targetCodoUs        = 500;
+float currentCodoUs     = 500.0f;
+int targetPitchUs       = 1500;
+float currentPitchUs    = 1500.0f;
+int targetRollUs        = 1500;
+float currentRollUs     = 1500.0f;
+int targetGripperUs     = 888;
+float currentGripperUs  = 888.0f;
+unsigned long lastServoSlewMicros = 0;
+
+// Diagnóstico de arranque y detección de brownout
+uint32_t armBootId = 0;
+uint8_t armResetReason = 0;
 
 bool steppersEnabled = false;
 String serialBuffer = "";
@@ -726,26 +743,84 @@ inline void updateSteppers() {
 
 void setServoCodoPwm(int pwmVal) {
   pwmVal = constrain(pwmVal, 0, 270);
-  int us = map(pwmVal, 0, 270, 500, 2500);
-  servoCodo.writeMicroseconds(us);
+  targetCodoUs = map(pwmVal, 0, 270, 500, 2500);
 }
 
 void setServoPitchPwm(int pwmVal) {
   pwmVal = constrain(pwmVal, 0, 180);
-  int us = map(pwmVal, 0, 180, 500, 2500);
-  servoPitch.writeMicroseconds(us);
+  targetPitchUs = map(pwmVal, 0, 180, 500, 2500);
 }
 
 void setServoRollPwm(int pwmVal) {
   pwmVal = constrain(pwmVal, 0, 180);
-  int us = map(pwmVal, 0, 180, 500, 2500);
-  servoRoll.writeMicroseconds(us);
+  targetRollUs = map(pwmVal, 0, 180, 500, 2500);
 }
 
 void setServoGripperPwm(int pwmVal) {
   pwmVal = constrain(pwmVal, 35, 120);
-  int us = map(pwmVal, 0, 180, 500, 2500);
-  servoGripper.writeMicroseconds(us);
+  targetGripperUs = map(pwmVal, 0, 180, 500, 2500);
+}
+
+void updateServoSlew() {
+  unsigned long now = micros();
+  if (lastServoSlewMicros == 0) {
+    lastServoSlewMicros = now;
+    return;
+  }
+  unsigned long dtUs = now - lastServoSlewMicros;
+  if (dtUs < 15000UL) return; // Refresco a ~66 Hz (15 ms)
+  lastServoSlewMicros = now;
+  float dtSec = (float)dtUs / 1000000.0f;
+  if (dtSec > 0.1f) dtSec = 0.1f;
+
+  if (servoSpeedDegPerSec <= 0.0f) {
+    // Modo directo sin rampa
+    if ((int)currentCodoUs != targetCodoUs) { currentCodoUs = targetCodoUs; servoCodo.writeMicroseconds(targetCodoUs); }
+    if ((int)currentPitchUs != targetPitchUs) { currentPitchUs = targetPitchUs; servoPitch.writeMicroseconds(targetPitchUs); }
+    if ((int)currentRollUs != targetRollUs) { currentRollUs = targetRollUs; servoRoll.writeMicroseconds(targetRollUs); }
+    if ((int)currentGripperUs != targetGripperUs) { currentGripperUs = targetGripperUs; servoGripper.writeMicroseconds(targetGripperUs); }
+    return;
+  }
+
+  // 1. Codo (270° en 2000us -> 7.407 us/deg)
+  float maxStepCodo = (servoSpeedDegPerSec * (2000.0f / 270.0f)) * dtSec;
+  if (currentCodoUs < targetCodoUs) {
+    currentCodoUs = min((float)targetCodoUs, currentCodoUs + maxStepCodo);
+    servoCodo.writeMicroseconds((int)round(currentCodoUs));
+  } else if (currentCodoUs > targetCodoUs) {
+    currentCodoUs = max((float)targetCodoUs, currentCodoUs - maxStepCodo);
+    servoCodo.writeMicroseconds((int)round(currentCodoUs));
+  }
+
+  // 2. Pitch (180° en 2000us -> 11.111 us/deg)
+  float maxStepPitch = (servoSpeedDegPerSec * (2000.0f / 180.0f)) * dtSec;
+  if (currentPitchUs < targetPitchUs) {
+    currentPitchUs = min((float)targetPitchUs, currentPitchUs + maxStepPitch);
+    servoPitch.writeMicroseconds((int)round(currentPitchUs));
+  } else if (currentPitchUs > targetPitchUs) {
+    currentPitchUs = max((float)targetPitchUs, currentPitchUs - maxStepPitch);
+    servoPitch.writeMicroseconds((int)round(currentPitchUs));
+  }
+
+  // 3. Roll (180° en 2000us -> 11.111 us/deg)
+  float maxStepRoll = (servoSpeedDegPerSec * (2000.0f / 180.0f)) * dtSec;
+  if (currentRollUs < targetRollUs) {
+    currentRollUs = min((float)targetRollUs, currentRollUs + maxStepRoll);
+    servoRoll.writeMicroseconds((int)round(currentRollUs));
+  } else if (currentRollUs > targetRollUs) {
+    currentRollUs = max((float)targetRollUs, currentRollUs - maxStepRoll);
+    servoRoll.writeMicroseconds((int)round(currentRollUs));
+  }
+
+  // 4. Gripper (180° en 2000us -> 11.111 us/deg, x1.5 para agilidad)
+  float maxStepGripper = (servoSpeedDegPerSec * 1.5f * (2000.0f / 180.0f)) * dtSec;
+  if (currentGripperUs < targetGripperUs) {
+    currentGripperUs = min((float)targetGripperUs, currentGripperUs + maxStepGripper);
+    servoGripper.writeMicroseconds((int)round(currentGripperUs));
+  } else if (currentGripperUs > targetGripperUs) {
+    currentGripperUs = max((float)targetGripperUs, currentGripperUs - maxStepGripper);
+    servoGripper.writeMicroseconds((int)round(currentGripperUs));
+  }
 }
 
 // ==========================================
@@ -1091,6 +1166,18 @@ void processCommand(String &cmd) {
     return;
   }
 
+  // 8b. Configuración de rampa de velocidad en servos: SERVO_SPEED:<deg_s>
+  if (cmd.startsWith("SERVO_SPEED:")) {
+    float spd = cmd.substring(12).toFloat();
+    if (isfinite(spd) && spd >= 0.0f) {
+      servoSpeedDegPerSec = spd;
+      emitLine(String("OK:SERVO_SPEED:") + String(servoSpeedDegPerSec, 1));
+    } else {
+      emitLine("ERR:SERVO_SPEED:INVALID");
+    }
+    return;
+  }
+
   // 9. Control Directo de Ejes ('M:<valor>')
   if (cmd.length() >= 3 && cmd.charAt(1) == ':') {
     char motor = cmd.charAt(0);
@@ -1144,6 +1231,8 @@ void processCommand(String &cmd) {
 void setup() {
   Serial.begin(115200);
   delay(300);
+  armBootId = esp_random();
+  armResetReason = (uint8_t)esp_reset_reason();
 
   // 1. Configuración de pines de Steppers
   pinMode(PIN_STEP_BASE, OUTPUT);
@@ -1232,6 +1321,14 @@ void setup() {
   setServoPitchPwm(90);
   setServoRollPwm(90);
   setServoGripperPwm(35);
+  currentCodoUs = targetCodoUs;
+  currentPitchUs = targetPitchUs;
+  currentRollUs = targetRollUs;
+  currentGripperUs = targetGripperUs;
+  servoCodo.writeMicroseconds(targetCodoUs);
+  servoPitch.writeMicroseconds(targetPitchUs);
+  servoRoll.writeMicroseconds(targetRollUs);
+  servoGripper.writeMicroseconds(targetGripperUs);
 
   // 8. Habilitar Steppers únicamente al completar toda la inicialización
   setSteppersEnabled(true);
@@ -1285,6 +1382,9 @@ void loop() {
   // 1. Control de motores (Lazo cerrado con histéresis y respaldo en lazo abierto)
   updateSteppers();
 
+  // 1b. Interpolador suave de servomotores (Slew Rate anti-picos de corriente)
+  updateServoSlew();
+
   // 2. Comandos por USB Serial y UART interno (no bloqueante)
   drainStreamLines(Serial, serialBuffer);
 #if ENABLE_UART_BRIDGE
@@ -1302,6 +1402,7 @@ void loop() {
       processCommand(cmd);
     }
     updateSteppers();
+    updateServoSlew();
   }
 #endif
 
@@ -1309,6 +1410,7 @@ void loop() {
   unsigned long nowMs = millis();
   if (nowMs - lastTelemetryMillis >= 100) {
     lastTelemetryMillis = nowMs;
+    // 1. Formato TEL:H estándar (compatibilidad)
     String tel = "TEL:H:";
     tel += String(hombroCalibratedDeg, 2);
     tel += ":T:";
@@ -1334,5 +1436,34 @@ void loop() {
     tel += ":CALIBB:";
     tel += (baseHomeCalibrated ? "1" : "0");
     emitLine(tel, espnow_proto::kMsgTelLine);
+
+    // 2. Formato enriquecido TEL:ARM para diagnóstico de hombro, sensor AS5600 y servos
+    String telArm = "TEL:ARM:BOOT:";
+    telArm += String(armBootId, HEX);
+    telArm += ":RST:";
+    telArm += String(armResetReason);
+    telArm += ":H:";
+    telArm += String(hombroCalibratedDeg, 2);
+    telArm += ":T:";
+    telArm += String(targetAngleHombro, 2);
+    telArm += ":RAW:";
+    telArm += String(hombroRawDeg, 2);
+    telArm += ":M:";
+    telArm += String(hombroMagStatus);
+    telArm += ":FAULT:";
+    telArm += shoulder::faultName(hombroFeedback.fault());
+    telArm += ":STP:";
+    telArm += String(stepperHombroOpenLoop.currentStep);
+    telArm += ":EN:";
+    telArm += (steppersEnabled ? "1" : "0");
+    telArm += ":C:";
+    telArm += String((int)round(currentCodoUs));
+    telArm += ":P:";
+    telArm += String((int)round(currentPitchUs));
+    telArm += ":Y:";
+    telArm += String((int)round(currentRollUs));
+    telArm += ":G:";
+    telArm += String((int)round(currentGripperUs));
+    emitLine(telArm, espnow_proto::kMsgTelLine);
   }
 }

@@ -582,11 +582,12 @@ void processCommandFromArm(String &cmd) {
   }
 
   // 5. Si no es comando para el AGV (es telemetría del brazo TEL:H:... o respuesta OK:..., ENC:..., etc.)
-  // se reenvía a la PC vía ESP-NOW hacia el Maestro
+  // se reenvía a la PC vía ESP-NOW hacia el Maestro y por Serial USB local
   uint8_t msgType = cmd.startsWith("TEL:")
                         ? espnow_proto::kMsgTelLine
                         : espnow_proto::kMsgRespLine;
   sendToMaster(cmd, msgType);
+  Serial.println(cmd);
 }
 
 void loop() {
@@ -614,7 +615,7 @@ void loop() {
     }
   }
 
-  // 3. Puente e interlocución bidireccional UART2: procesar comandos del Brazo hacia el AGV o reenviar a ESP-NOW
+  // 3. Puente e interlocución bidireccional UART2: procesar comandos del Brazo hacia el AGV, ESP-NOW o USB Serial
   while (Serial2.available() > 0) {
     char c = static_cast<char>(Serial2.read());
     if (c == '\n' || c == '\r') {

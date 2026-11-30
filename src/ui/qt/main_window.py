@@ -26,6 +26,7 @@ from src.ui.qt.styles.tokyo_night import TOKYO_NIGHT_QSS, PALETTE
 from src.ui.qt.widgets.gl_viewport import GLRobotViewport
 from src.ui.qt.widgets.arena_2d_widget import AGVArena2DWidget
 from src.ui.qt.widgets.agv_diagnostics_panel import AGVDiagnosticsPanel
+from src.ui.qt.widgets.arm_diagnostics_panel import ArmDiagnosticsPanel
 from src.ui.qt.workers.gamepad_worker import GamepadWorker
 from src.ui.qt.workers.vision_worker import VisionWorker, VISION_DIR
 from src.ui.qt.workers.photo_upload_worker import PhotoUploadWorker
@@ -39,6 +40,7 @@ from src.rover.differential_drive import AGVPwmEstimate, DifferentialDriveBase
 from src.hardware.serial_manager import SerialManager
 from src.hardware.agv_link import AGVCommandSender, AGVConfigLink, AGVDriveConfig, parse_config_ack
 from src.diagnostics.agv_diagnostics import AGVDiagnostics
+from src.diagnostics.arm_diagnostics import ArmDiagnostics
 from src.hardware.joint_calibration import joint_to_hardware, joint_from_hardware
 import serial.tools.list_ports
 from src.vision.camera import parse_camera_source
@@ -123,6 +125,7 @@ class IndustrialPendantWindow(QMainWindow):
         self._agv_diag_error = ''
         self._last_agv_diag_request = float('-inf')
         self._last_agv_update_ts = None
+        self.arm_diagnostics = ArmDiagnostics()
         self._trajectory_path = []
         self._trajectory_timer = QTimer(self)
         self._trajectory_timer.setInterval(40)
@@ -154,6 +157,9 @@ class IndustrialPendantWindow(QMainWindow):
         self.agv_diag_timer = QTimer(self)
         self.agv_diag_timer.timeout.connect(self._refresh_agv_diagnostics)
         self.agv_diag_timer.start(250)
+        self.arm_diag_timer = QTimer(self)
+        self.arm_diag_timer.timeout.connect(self._refresh_arm_diagnostics)
+        self.arm_diag_timer.start(250)
         self.agv_config_timer = QTimer(self)
         self.agv_config_timer.timeout.connect(self._send_due_agv_config)
         self.agv_config_timer.start(25)
@@ -550,6 +556,10 @@ class IndustrialPendantWindow(QMainWindow):
         # Tab 5: AGV & Odometría
         tab_agv = self._create_agv_tab()
         tabs.addTab(tab_agv, "🚜 AGV & Odometría")
+
+        # Tab 6: Diagnóstico Brazo (NEMA + AS5600 + Servos)
+        tab_arm_diag = self._create_arm_diag_tab()
+        tabs.addTab(tab_arm_diag, "🦾 Diagnóstico Brazo")
 
         return tabs
 
@@ -1009,6 +1019,25 @@ class IndustrialPendantWindow(QMainWindow):
         layout.addWidget(panel_scroll, stretch=1)
         return tab
 
+    def _create_arm_diag_tab(self):
+        """Pestaña dedicada al diagnóstico del hombro NEMA 17, sensor AS5600 y rampas de servos."""
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(10, 10, 10, 10)
+
+        self.arm_diag_panel = ArmDiagnosticsPanel()
+        self.arm_diag_panel.start_requested.connect(self.start_arm_diagnostics)
+        self.arm_diag_panel.finish_requested.connect(self.finish_arm_diagnostics)
+        self.arm_diag_panel.marker_requested.connect(self.mark_arm_diagnostic)
+        self.arm_diag_panel.folder_requested.connect(self.open_arm_diagnostic_folder)
+        self.arm_diag_panel.servo_speed_changed.connect(self.set_servo_speed)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.arm_diag_panel)
+        layout.addWidget(scroll)
+        return tab
+
     def _create_agv_config_card(self):
         card = QGroupBox("PWM máximo del carrito")
         layout = QVBoxLayout(card)
@@ -1093,6 +1122,15 @@ class IndustrialPendantWindow(QMainWindow):
                 self.send_servo_command(k, value)
         self._sync_cartesian_target()
         self.update_robot_state()
+        if hasattr(self, 'arm_diagnostics'):
+            self.arm_diagnostics.observe_intent(
+                target_h=self.servos.get('H'),
+                source='UI/IK',
+                target_c=self.servos.get('C'),
+                target_p=self.servos.get('P'),
+                target_y=self.servos.get('Y'),
+                target_g=self.servos.get('G')
+            )
         return True
 
     def on_slider_changed(self, key, val, lbl_ref):
@@ -1532,6 +1570,35 @@ class IndustrialPendantWindow(QMainWindow):
         if self.agv_diagnostics.writer:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.agv_diagnostics.writer.folder)))
 
+    def start_arm_diagnostics(self):
+        folder = self.arm_diagnostics.start_session()
+        self.statusBar().showMessage(f"Diagnóstico de brazo iniciado: {folder.name}")
+        self._refresh_arm_diagnostics()
+
+    def finish_arm_diagnostics(self):
+        folder = self.arm_diagnostics.stop_session()
+        if folder:
+            self.statusBar().showMessage(f"Diagnóstico de brazo guardado con informe y gráficas: {folder.name}")
+        self._refresh_arm_diagnostics()
+
+    def mark_arm_diagnostic(self, label: str):
+        self.arm_diagnostics.mark_event(label)
+        self.statusBar().showMessage(f"Marca registrada en diagnóstico de brazo: {label}")
+
+    def open_arm_diagnostic_folder(self):
+        if self.arm_diagnostics.writer and self.arm_diagnostics.writer.folder.exists():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.arm_diagnostics.writer.folder)))
+
+    def set_servo_speed(self, speed_deg_s: float):
+        if self.is_hardware_connected and self.serial_manager:
+            cmd = f"SERVO_SPEED:{speed_deg_s:.1f}\n"
+            self.serial_manager.send_raw(cmd)
+            self.statusBar().showMessage(f"Velocidad de rampa enviada al firmware: {speed_deg_s:.1f} °/s")
+
+    def _refresh_arm_diagnostics(self):
+        if hasattr(self, 'arm_diag_panel') and hasattr(self, 'arm_diagnostics'):
+            self.arm_diag_panel.refresh(self.arm_diagnostics)
+
     # =========================================================================
     # COMUNICACIÓN SERIAL HARDWARE (ESP32 / ARDUINO)
     # =========================================================================
@@ -1698,6 +1765,15 @@ class IndustrialPendantWindow(QMainWindow):
         self.joint_labels['H'].setText(f"{self.servos['H']:.1f}°")
         self._sync_cartesian_target()
         self.update_robot_state()
+        if hasattr(self, 'arm_diagnostics'):
+            self.arm_diagnostics.observe_intent(
+                target_h=self.servos.get('H'),
+                source='UI/IK',
+                target_c=self.servos.get('C'),
+                target_p=self.servos.get('P'),
+                target_y=self.servos.get('Y'),
+                target_g=self.servos.get('G')
+            )
         return True
 
     def invert_hombro_dir(self):
@@ -1760,7 +1836,29 @@ class IndustrialPendantWindow(QMainWindow):
                         self._home_calibration_pending = False
                     self.statusBar().showMessage(f"ESP32: {line}")
                     continue
+                if line.startswith('TEL:ARM:'):
+                    if hasattr(self, 'arm_diagnostics'):
+                        arm_sample = self.arm_diagnostics.observe_line(line)
+                        if arm_sample:
+                            calib_deg = arm_sample.get('actual_h')
+                            target_deg = float(arm_sample.get('target_h', 0.0))
+                            mag_status = arm_sample.get('mag_status', 0)
+                            fault_str = arm_sample.get('fault', 'None')
+                            valid = (mag_status == 1)
+                            if valid and calib_deg is not None and -2 <= calib_deg <= 182:
+                                self._last_valid_shoulder_angle = calib_deg
+                            if hasattr(self, 'lbl_as5600_status') and calib_deg is not None:
+                                mag_str = {0: 'SIN IMÁN', 1: 'OK', 2: 'DÉBIL', 3: 'FUERTE'}.get(mag_status, 'DESCONOCIDO')
+                                color = '#2EAE4E' if valid and mag_status == 1 else ('#D7B465' if valid else '#C74B32')
+                                txt = f"Hombro Real: {calib_deg:.1f}° | Objetivo: {target_deg:.1f}° | Imán: {mag_str}"
+                                if fault_str != 'None':
+                                    txt += f" | FALLA: {fault_str}"
+                                self.lbl_as5600_status.setText(txt)
+                                self.lbl_as5600_status.setStyleSheet(f"font-family: monospace; font-size: 11px; color: {color}; font-weight: bold;")
+                    continue
                 if line.startswith("TEL:H:"):
+                    if hasattr(self, 'arm_diagnostics'):
+                        self.arm_diagnostics.observe_line(line)
                     # Formato: TEL:H:<calibDeg>:T:<targetDeg>:M:<magStatus>:...:B:<baseDeg>:...
                     try:
                         parts = line.split(":")
@@ -2164,8 +2262,11 @@ class IndustrialPendantWindow(QMainWindow):
         was_recording = self.agv_diagnostics.recording
         self._observe_agv('stop')
         self.agv_diag_timer.stop()
+        self.arm_diag_timer.stop()
         self.agv_config_timer.stop()
         self.telemetry_timer.stop()
+        if hasattr(self, 'arm_diagnostics') and self.arm_diagnostics.is_recording:
+            self.arm_diagnostics.stop_session()
         if self.gamepad_worker:
             self.gamepad_worker.stop()
         if self.camera:

@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Corregir QFont float en arena_2d_widget | `src/ui/qt/widgets/arena_2d_widget.py` | 2026-11-29 |
 | Gabriel | Inicializar pose del robot en zona DEPLOY (250, 250, 90 deg) | `src/rover/differential_drive.py`, `src/ui/qt/main_window.py` | 2026-11-29 |
 | Gabriel | Corregir polaridad 4 ruedas Mecanum y actualizar pista oficial 2x2m con bloques B1-B3 y Gate-1 | `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino`, `src/rover/differential_drive.py`, `src/ui/qt/widgets/arena_2d_widget.py`, `src/ui/qt/widgets/gl_viewport.py`, `src/ui/qt/main_window.py` | 2026-11-29 |
 | Gabriel | Diagnóstico individual de ruedas y verificación de tracción | `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino` | 2026-11-29 |

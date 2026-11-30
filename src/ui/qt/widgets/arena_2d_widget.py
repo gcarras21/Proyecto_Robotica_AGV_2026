@@ -258,7 +258,7 @@ class AGVArena2DWidget(QWidget):
         painter.setPen(QColor("#FF7A00"))
         painter.drawText(22, 30, "IMEC4410 SAR TRACK (2.0 × 2.0 m)")
 
-        painter.setFont(QFont("Segoe UI", 8.5))
+        painter.setFont(QFont("Segoe UI", 8))
         painter.setPen(QColor("#F1F5F9"))
         painter.drawText(22, 50, f"Pose AGV: X={self.pose_x:.1f} mm | Y={self.pose_y:.1f} mm")
         painter.drawText(22, 68, f"Orientación: θ = {math.degrees(self.pose_theta):.1f}°")

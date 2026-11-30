@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Balterris | Incorporar giros individuales estimados de ArUco y verificar calibracion con fotos reservadas | `src/vision/profiles/tablero_490x470_6x6.json`, `src/vision/profiles/README.md` | 2026-11-30 |
 | Gabriel | Control continuo de garra con L1 y R1 | `src/ui/qt/workers/gamepad_worker.py`, `src/ui/qt/main_window.py`, `tests/test_manual_control.py` | 2026-11-30 |
 | Balterris | Actualizar medidas del tablero a 455x477 mm confirmadas y recalcular calibracion | `src/vision/profiles/tablero_490x470_6x6.json`, `src/vision/profiles/README.md`, `src/vision/README.md` | 2026-11-30 |
 | Gabriel | Ajuste calibracion gripper a 35 abierto y 160 cerrado | `config.py`, `calibracion_brazo.json`, `src/ui/qt/main_window.py`, `tests/test_manual_control.py` | 2026-11-30 |

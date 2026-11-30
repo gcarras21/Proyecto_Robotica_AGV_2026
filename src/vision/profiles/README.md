@@ -30,9 +30,29 @@ que comparten esos códigos; no se identificaron con 4x4_50. Se elige 6x6_250
 como diccionario compatible. El marcador del robot y el de la pieza deben usar
 ese mismo diccionario. El perfil general 4x4 del proyecto se conserva para otros montajes.
 
-Los impresos de la foto están girados aproximadamente un cuarto de vuelta
-horario respecto al patrón canónico: `yaw_deg=-90`. Verificar su alineación
-al probar el video calibrado. Si se gira o se vuelve a pegar un marcador,
+Los impresos están cerca de un cuarto de vuelta horario respecto al patrón canónico.
+Se incorporaron sus giros individuales estimados en el plano del tablero:
+
+| ID | `yaw_deg` estimado | Desviación respecto a −90° |
+| --- | --- | --- |
+| 0 | −87.7° | +2.3° |
+| 1 | −92.5° | −2.5° |
+| 2 | −86.9° | +3.1° |
+| 3 | −89.6° | +0.4° |
+| 4 | −89.1° | +0.9° |
+
+El signo positivo indica giro antihorario respecto a la colocación nominal,
+mirando el tablero desde arriba. Se rectificaron por los centros exteriores las
+17 fotos completas del tramo 1–18 de la sesión `20261130_120255_UTC_5deb9d54`,
+se estimó el giro rígido con las cuatro esquinas y se tomó la mediana por ID.
+La dispersión entre vistas fue de aproximadamente 0.4–1.0°; la décima de grado
+expresa el valor guardado, no una garantía de precisión física.
+
+Las fotos 19–26 no se usaron para estimar giros: siete tienen el marco completo
+y se reservaron para comprobación. El ID4 sigue sin ajustar K ni poses, pero su
+giro se estimó en las fotos iniciales; por eso su validación independiente se
+comprueba en las reservadas. La lente aún no está validada y estos valores no
+miden una inclinación fuera del plano. Si se gira o se vuelve a pegar un marcador,
 hay que actualizar su orientación; mover el tablero entero no altera estos offsets.
 
 La foto actualizada se verificó con el detector normal y refinamiento subpíxel:
@@ -44,9 +64,14 @@ por sí solo que las dimensiones físicas coincidan exactamente con el perfil.
 Las 26 fotos originales de Camo se respaldaron con sus JSON y hashes SHA256. El
 detector del calibrador encuentra el marco completo en 24; las fotos 10 y 25 no
 dan las cinco referencias de forma estable. El ajuste con 455 × 477 mm mejora el
-RMS de 6.558 a 2.915 px, pero todavía no pasa el límite de 2 px. Se conserva la
-serie para repetir el cálculo al comprobar medidas, giros y planitud. No se
-generó una calibración de producción ni se relajaron los umbrales.
+RMS de 6.558 a 2.915 px; incorporar los giros individuales lo reduce a **2.527 px**
+en las 24 vistas completas. Todavía no pasa el límite de 2 px y la quinta referencia
+llega a 8.569 px, por encima de sus 3 px. En la comprobación independiente, K se
+estima con las 17 fotos iniciales: RMS de ajuste 1.431 px, RMS combinado de marco
+en las siete fotos reservadas 4.947 px y peor quinta referencia 9.773 px. La mejora
+del ajuste no significa que la calibración ya generalice a otras vistas.
+Se conserva la serie para repetir el cálculo al comprobar medidas y planitud.
+No se generó una calibración de producción ni se relajaron los umbrales.
 
 Al reemplazar los impresos, conservar cada ID en su posición y orientación,
 lado negro de 50 mm, borde completo, margen blanco y superficie plana. Volver a
@@ -55,8 +80,9 @@ perfil antes de calcular coordenadas para recoger; no compensarlo suponiendo
 que los nuevos centros quedaron iguales.
 
 Está disponible el [ArUco 4 listo en A4](aruco_4_6x6_50mm_A4.svg), con lado negro
-50 mm y el giro de este perfil ya incorporado. La parte superior de la hoja
-se orienta hacia la fila de los IDs 3 y 0. No requiere un giro adicional.
+50 mm y giro nominal de −90°. La parte superior de la hoja se orienta hacia la
+fila de los IDs 3 y 0. El −89.1° estimado corresponde al impreso ya instalado;
+si se reemplaza, comprobar su nueva orientación y actualizar el perfil.
 Imprimir al 100 %, sin ajuste a página, y comprobar los 50 mm con regla.
 
 Como alternativa, para generar **solo el 4 canónico** con el generador:
@@ -66,8 +92,9 @@ python -m src.vision patterns --dictionary DICT_6X6_250 --marker-mm 50 --ids 4 -
 ```
 
 Se crean un SVG individual y una hoja A4 canónicos, además del patrón de ajedrez habitual.
-En esa alternativa, para conservar `yaw_deg=-90`, colocar el marcador girado 90°
-en sentido horario respecto al SVG canónico, visto desde arriba de este tablero.
+En esa alternativa, la colocación nominal es un giro de 90° en sentido horario
+respecto al SVG canónico, visto desde arriba. Registrar la orientación final del
+impreso nuevo en el perfil.
 
 ## Cargar en la interfaz naranja
 

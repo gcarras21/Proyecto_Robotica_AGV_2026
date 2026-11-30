@@ -39,8 +39,8 @@
     "detected_layout": "Arriba izquierda=3, arriba derecha=0, abajo derecha=1, abajo izquierda=2; estos IDs se leyeron en la foto de referencia",
     "dictionary_status": "6x6_250 es compatible con los cuatro códigos exteriores; la foto no distingue entre diccionarios 6x6 que comparten esos códigos",
     "yaw_status": "-90 grados corresponde al cuarto de vuelta observado en los impresos. Es una orientación nominal; comprobar alineación real en el video calibrado",
-    "center_marker_status": "El interior central coincide con ID 4 al comparar bits manualmente, pero no hubo detección automática de su contorno en la foto; pendiente comprobar o reimprimir",
-    "camera_status": "La foto proviene de otra cámara y no se usó para estimar intrínsecos ni calibrar Camo",
+    "center_marker_status": "En la foto actualizada se detectaron automáticamente los cinco IDs 0,1,2,3,4 con DICT_6X6_250 y refinamiento subpíxel estándar; el central 4 ya tiene detección completa",
+    "camera_status": "Las fotos se usaron para comprobar IDs, disposición y orientación nominal; no se usaron para estimar intrínsecos ni calibrar el video real de Camo",
     "pending": "Calibración del video real de Camo y medidas de marcadores 5/6, alturas y offsets de montaje/agarre"
   }
 }

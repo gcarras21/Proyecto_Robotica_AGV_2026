@@ -17,7 +17,7 @@ detección con OpenCV dio este orden, que es el que utiliza el perfil:
 | Arriba derecha | 1 | 0 | 245 | 230 |
 | Abajo derecha | 2 | 1 | 245 | -240 |
 | Abajo izquierda | 3 | 2 | -245 | -240 |
-| Centro | 4 | 4, patrón interior comprobado | 0 | 0 |
+| Centro | 4 | 4 | 0 | 0 |
 
 Las cuatro esquinas se detectaron con los diccionarios 6x6_50/100/250/1000,
 que comparten esos códigos; no se identificaron con 4x4_50. Se elige 6x6_250
@@ -29,11 +29,17 @@ horario respecto al patrón canónico: `yaw_deg=-90`. Verificar su alineación
 al probar el video calibrado. Si se gira o se vuelve a pegar un marcador,
 hay que actualizar su orientación; mover el tablero entero no altera estos offsets.
 
-El patrón interior del central coincide exactamente con el ID 4 al examinar
-sus celdas, pero el detector normal no encontró sus cuatro esquinas en esa foto.
-No se fuerza su aceptación ni se reduce la comprobación del quinto marcador.
-Comprobarlo con la cámara real y, si sigue sin detectarse, reimprimirlo manteniendo
-borde negro completo, margen blanco y superficie plana.
+La foto actualizada se verificó con el detector normal y refinamiento subpíxel:
+se detectaron automáticamente los cinco IDs 0,1,2,3,4, incluido el central 4.
+No se forzó su aceptación ni se redujo la comprobación del quinto marcador.
+Esto verifica lectura de códigos en esa foto; no calibra la lente ni demuestra
+por sí solo que las dimensiones físicas coincidan exactamente con el perfil.
+
+Al reemplazar los impresos, conservar cada ID en su posición y orientación,
+lado negro de 50 mm, borde completo, margen blanco y superficie plana. Volver a
+medir entre centros después de pegarlos. Si cambia alguna medida, actualizar el
+perfil antes de calcular coordenadas para recoger; no compensarlo suponiendo
+que los nuevos centros quedaron iguales.
 
 Está disponible el [ArUco 4 listo en A4](aruco_4_6x6_50mm_A4.svg), con lado negro
 50 mm y el giro de este perfil ya incorporado. La parte superior de la hoja

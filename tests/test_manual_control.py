@@ -474,12 +474,12 @@ def test_agv_simulation_integrates_real_poll_time(window, monkeypatch):
     for _ in range(60):
         clock[0] += 1 / 60
         window.on_agv_omni_cmd(260, 0, 0)
-    assert window.rover.pose.x == pytest.approx(260)
+    assert window.rover.pose.x == pytest.approx(110.5)
     assert window.rover.pose.y == pytest.approx(0)
     assert window.rover.pose.theta == pytest.approx(0)
     clock[0] += 10  # Una pausa de UI no teletransporta el modelo.
     window.on_agv_omni_cmd(260, 0, 0)
-    assert window.rover.pose.x <= 273.00001
+    assert window.rover.pose.x <= 118.30001
 
 
 def test_agv_worker_drives_one_omni_update_and_disconnect_stops(window, pad):
@@ -527,6 +527,28 @@ def test_broken_diagnostic_cannot_prevent_wheel_command(window, monkeypatch):
     window.drive_agv(260, 0)
     window.serial_manager.send_raw.assert_called_with('AGV:D:100,0,0\n')
     assert not window._emergency_stopped and window.gamepad_worker.inputs_enabled
+
+
+def test_agv_config_ui_shows_requested_and_confirmed_independently(window, monkeypatch):
+    clock = [10.0]
+    monkeypatch.setattr(main_window.time, 'monotonic', lambda: clock[0])
+    window.serial_manager.read_incoming_lines = Mock(return_value=['OK:AGV:CFG:60,600,1,91'])
+    assert window.agv_pwm_slider.value() == 60
+    assert window.agv_correction_checkbox.isChecked()
+    window.poll_serial_telemetry()
+    assert '60% — 153/255' in window.lbl_agv_pwm_confirmed.text()
+    window.agv_pwm_slider.setValue(0)
+    assert '0% — 0/255 solicitado' in window.lbl_agv_pwm_requested.text()
+    assert '60% — 153/255' in window.lbl_agv_pwm_confirmed.text()
+    assert 'pendiente' in window.lbl_agv_pwm_confirmed.text()
+    window.serial_manager.send_raw.assert_called_with('AGV:CFG:0,600,1\n')
+    window.serial_manager.read_incoming_lines.return_value = ['OK:AGV:CFG:0,600,1,91']
+    window.poll_serial_telemetry()
+    assert '0% — 0/255' in window.lbl_agv_pwm_confirmed.text()
+    assert 'pendiente' not in window.lbl_agv_pwm_confirmed.text()
+    clock[0] += 3
+    window._refresh_agv_config_status()
+    assert 'Sin confirmación' in window.lbl_agv_pwm_confirmed.text()
 
 
 def test_diagnostic_panel_clears_stale_readings(window, monkeypatch):

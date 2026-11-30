@@ -18,7 +18,7 @@
 #include <Arduino.h>
 #include <math.h>
 #include "espnow_protocol.h"
-#include "mecanum_control.h"
+#include "agv_drive_pwm.h"
 #include "agv_diagnostics.h"
 #include <esp_system.h>
 
@@ -74,10 +74,6 @@ const int PIN_ENC_RR = 35;
 const int   PULSOS_POR_VUELTA = 20;     // 20 ranuras del disco encoder
 const int   PWM_FREQ_HZ       = 20000;  // 20 kHz silencioso
 const int   PWM_RES_BITS      = 8;      // 0..255
-const int   PWM_MIN_MOVE      = 55;     // Vence fricción estática suavemente (arranque progresivo)
-const int   PWM_MAX_DRIVE     = 255;
-const int   PWM_TRIM_LIMIT    = 45;     // Límite seguro de corrección por encoder
-const float KP_SYNC           = 1.6f;   // Ganancia heredada de prueba de sincronización
 const unsigned long CONTROL_PERIOD_MS   = 80;
 const unsigned long TELEMETRY_PERIOD_MS = 150;
 const unsigned long COMMAND_TIMEOUT_MS  = 380; // Deadman: frena si pierde enlace en movimiento
@@ -116,6 +112,10 @@ int   trimPwm[NUM_WHEELS]    = {0, 0, 0, 0};
 int   appliedPwm[NUM_WHEELS] = {0, 0, 0, 0}; // PWM con signo aplicado (-255..255)
 float wheelRpm[NUM_WHEELS]   = {0, 0, 0, 0};
 mecanum_control::WheelTest wheelTest;
+agv_drive_pwm::Settings driveSettings;
+agv_drive_pwm::Ramp driveRamp;
+int requestedPwm[NUM_WHEELS] = {};
+uint32_t bootId = 0;
 
 float cmdVxPct = 0.0f;
 float cmdVyPct = 0.0f;
@@ -128,7 +128,7 @@ unsigned long lastTelMillis      = 0;
 // Diagnóstico opcional: solo observa; no decide ni altera el movimiento.
 agv_diagnostics::Observer driveObserver;
 agv_diagnostics::Snapshot diagnosticSnapshot;
-int diagnosticPart = 3;
+int diagnosticPart = agv_diagnostics::kPartCount;
 uint32_t lastDiagnosticPartMs = 0, diagnosticTxFailed = 0;
 uint8_t bootResetReason = 0;
 
@@ -161,7 +161,7 @@ void writeWheelPwm(uint8_t idx, int duty) {
 }
 
 void setWheelSigned(uint8_t idx, int signedPwm) {
-  signedPwm = constrain(signedPwm, -PWM_MAX_DRIVE, PWM_MAX_DRIVE);
+  signedPwm = driveSettings.clampDuty(signedPwm);
   appliedPwm[idx] = signedPwm;
 
   if (signedPwm == 0) {
@@ -186,16 +186,17 @@ void setWheelSigned(uint8_t idx, int signedPwm) {
 
 void brakeAllWheels() {
   wheelTest.stop();
+  driveRamp.reset(millis());
   cmdVxPct = cmdVyPct = cmdWPct = 0.0f;
   for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
     targetPct[i] = 0.0f;
-    trimPwm[i] = 0;
+    trimPwm[i] = requestedPwm[i] = 0;
     setWheelSigned(i, 0);
   }
 }
 
 void setHolonomicTargets(float vxPct, float vyPct, float wPct) {
-  wheelTest.stop(); // Una orden de conducción cancela el pulso de diagnóstico.
+  if (wheelTest.active) brakeAllWheels();
   cmdVxPct = constrain(vxPct, -100.0f, 100.0f);
   cmdVyPct = constrain(vyPct, -100.0f, 100.0f);
   cmdWPct  = constrain(wPct,  -100.0f, 100.0f);
@@ -204,12 +205,15 @@ void setHolonomicTargets(float vxPct, float vyPct, float wPct) {
   float raw[NUM_WHEELS];
   mecanum_control::mix(cmdVxPct, cmdVyPct, cmdWPct, raw, MECANUM_INVERT_STRAFE);
 
-  bool wasAnyActive = false;
-  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-    if (fabsf(targetPct[i]) >= mecanum_control::kDeadbandPct) {
-      wasAnyActive = true;
-      break;
-    }
+  const bool wasAnyActive = agv_drive_pwm::peakMagnitude(targetPct) > 0;
+  lastDriveCmdMillis = millis();
+  if (driveSettings.ceiling() == 0 || agv_drive_pwm::peakMagnitude(raw) == 0) {
+    brakeAllWheels();
+    // Mantener la orden realmente recibida para el diagnóstico aun con techo cero.
+    cmdVxPct = mecanum_control::clampPercent(vxPct);
+    cmdVyPct = mecanum_control::clampPercent(vyPct);
+    cmdWPct = mecanum_control::clampPercent(wPct);
+    return;
   }
 
   for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
@@ -219,9 +223,8 @@ void setHolonomicTargets(float vxPct, float vyPct, float wPct) {
     }
     targetPct[i] = raw[i];
   }
-  lastDriveCmdMillis = millis();
-
   if (!wasAnyActive) {
+    driveRamp.reset(lastDriveCmdMillis);
     noInterrupts();
     for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
       prevPulses[i] = wheelPulses[i];
@@ -229,9 +232,32 @@ void setHolonomicTargets(float vxPct, float vyPct, float wPct) {
     interrupts();
     lastControlMillis = lastDriveCmdMillis;
   }
-  // Aplicar también frenado, reversa y cambios de mezcla AHORA. Antes solo el
-  // arranque se aplicaba aquí; el resto esperaba hasta el siguiente lazo de 80 ms.
-  mecanum_control::applyTargets(targetPct, trimPwm, PWM_MIN_MOVE, PWM_MAX_DRIVE, setWheelSigned);
+}
+
+void applyDriveConfiguration(const agv_drive_pwm::Settings &settings) {
+  const bool correctionChanged = settings.correction != driveSettings.correction;
+  const int oldCeiling = driveSettings.ceiling();
+  driveObserver.configChanged |= settings.percent != driveSettings.percent ||
+      settings.rampMs != driveSettings.rampMs || correctionChanged;
+  driveSettings = settings;
+  const int ceiling = driveSettings.ceiling();
+  if (correctionChanged) {
+    noInterrupts();
+    for (int i = 0; i < NUM_WHEELS; ++i) {
+      trimPwm[i] = 0;
+      prevPulses[i] = wheelPulses[i];
+    }
+    interrupts();
+    lastControlMillis = millis();
+  }
+  if (ceiling == 0 && oldCeiling > 0) {
+    brakeAllWheels();
+  } else if (ceiling < oldCeiling) {
+    agv_drive_pwm::limitTogether(driveRamp.output, ceiling);
+    for (int i = 0; i < NUM_WHEELS; ++i) {
+      setWheelSigned(i, wheelTest.active ? appliedPwm[i] : (int)roundf(driveRamp.output[i]));
+    }
+  }
 }
 
 void updateWheelsAndEncoders() {
@@ -244,86 +270,48 @@ void updateWheelsAndEncoders() {
   }
 
   // Watchdog de seguridad si se deja de recibir AGV:D mientras avanzaba
-  bool anyActive = false;
-  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-    if (fabsf(targetPct[i]) >= mecanum_control::kDeadbandPct) {
-      anyActive = true;
-      break;
-    }
-  }
+  const bool anyActive = agv_drive_pwm::peakMagnitude(targetPct) > 0;
   if (anyActive && (now - lastDriveCmdMillis >= COMMAND_TIMEOUT_MS)) {
     brakeAllWheels();
     driveObserver.command(driveObserver.commandId, 0, 0, 0, agv_diagnostics::kExistingLinkStop);
     return;
   }
 
-  if (now - lastControlMillis < CONTROL_PERIOD_MS) {
-    return;
-  }
-  unsigned long dt = now - lastControlMillis;
-  lastControlMillis = now;
+  if (now - lastControlMillis >= CONTROL_PERIOD_MS) {
+    unsigned long dt = now - lastControlMillis;
+    lastControlMillis = now;
 
-  // Lectura atómica de pulsos de los 4 encoders
-  long act[NUM_WHEELS];
-  noInterrupts();
-  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-    act[i] = wheelPulses[i];
-  }
-  interrupts();
-
-  long d[NUM_WHEELS];
-  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-    d[i] = act[i] - prevPulses[i];
-    prevPulses[i] = act[i];
-    float rpmMag = ((float)d[i] / PULSOS_POR_VUELTA) * (60000.0f / max(1UL, dt));
-    float sign   = (appliedPwm[i] < 0) ? -1.0f : (appliedPwm[i] > 0 ? 1.0f : 0.0f);
-    wheelRpm[i]  = sign * rpmMag;
-  }
-
-  // Durante AGV:W se miden RPM, pero el lazo normal no borra el pulso a los 80 ms.
-  if (wheelTest.active) return;
-
-  if (!anyActive) {
+    // Lectura atómica de pulsos de los 4 encoders
+    long act[NUM_WHEELS];
+    noInterrupts();
     for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-      trimPwm[i] = 0;
-      setWheelSigned(i, 0);
+      act[i] = wheelPulses[i];
     }
-    return;
+    interrupts();
+
+    long d[NUM_WHEELS];
+    for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+      d[i] = act[i] - prevPulses[i];
+      prevPulses[i] = act[i];
+      float rpmMag = ((float)d[i] / PULSOS_POR_VUELTA) * (60000.0f / max(1UL, dt));
+      float sign   = (appliedPwm[i] < 0) ? -1.0f : (appliedPwm[i] > 0 ? 1.0f : 0.0f);
+      wheelRpm[i]  = sign * rpmMag;
+    }
+
+    if (anyActive && driveSettings.correction) {
+      agv_drive_pwm::correctEncoders(targetPct, d, trimPwm);
+    }
   }
 
-  // Calcular velocidad normalizada promedio sobre ruedas activas que sí generan pulsos
-  float sumNorm = 0.0f;
-  int   cntActiveWithPulses = 0;
-  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-    float ratio = fabsf(targetPct[i]) / 100.0f;
-    if (ratio >= 0.25f && d[i] > 0) {
-      sumNorm += ((float)d[i]) / ratio;
-      cntActiveWithPulses++;
+  if (anyActive && now - driveRamp.updatedAt >= agv_drive_pwm::kStepMs) {
+    float limited[NUM_WHEELS];
+    agv_drive_pwm::driveTargets(targetPct, trimPwm, driveSettings.ceiling(), requestedPwm, limited);
+    if (driveRamp.step(now, limited, driveSettings)) {
+      for (int i = 0; i < NUM_WHEELS; ++i) {
+        const int pwm = (int)roundf(driveRamp.output[i]);
+        if (pwm != appliedPwm[i]) setWheelSigned(i, pwm);
+      }
     }
-  }
-  float avgNormPulses = (cntActiveWithPulses >= 2) ? (sumNorm / cntActiveWithPulses) : 0.0f;
-
-  // Aplicar feedforward + compensación proporcional para conservar trayectoria recta 360°
-  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-    float pct = targetPct[i];
-    if (fabsf(pct) < mecanum_control::kDeadbandPct) {
-      trimPwm[i] = 0;
-      setWheelSigned(i, 0);
-      continue;
-    }
-
-    float ratio = fabsf(pct) / 100.0f;
-
-    if (avgNormPulses >= 1.0f && ratio >= 0.25f) {
-      float expectedPulses = avgNormPulses * ratio;
-      float errPulses      = expectedPulses - (float)d[i];
-      float nextTrim       = 0.65f * trimPwm[i] + KP_SYNC * errPulses;
-      trimPwm[i] = constrain((int)roundf(nextTrim), -PWM_TRIM_LIMIT, PWM_TRIM_LIMIT);
-    } else if (cntActiveWithPulses == 0) {
-      trimPwm[i] = 0;
-    }
-
-    setWheelSigned(i, mecanum_control::pwmForTarget(pct, trimPwm[i], PWM_MIN_MOVE, PWM_MAX_DRIVE));
   }
 }
 
@@ -400,16 +388,31 @@ void processAgvOrBridgeLine(String &cmd) {
     return;
   }
 
+  if (cmd.startsWith("AGV:CFG:")) {
+    agv_drive_pwm::Settings next;
+    if (!agv_drive_pwm::parseSettings(cmd.c_str() + 8, next)) {
+      sendToMaster("ERR:AGV:CFG:INVALID");
+      return;
+    }
+    applyDriveConfiguration(next);
+    char reply[80];
+    snprintf(reply, sizeof(reply), "OK:AGV:CFG:%u,%u,%u,%lu",
+             (unsigned)next.percent, (unsigned)next.rampMs, (unsigned)next.correction,
+             (unsigned long)bootId);
+    sendToMaster(String(reply));
+    return;
+  }
+
   if (cmd == "AGV:INFO") {
-    sendToMaster("OK:AGV:INFO:FW=2026-11-29-D1:CPR=20:ORDER=FL,FR,RL,RR:INV=" +
+    sendToMaster("OK:AGV:INFO:FW=2026-11-30-D3:CPR=20:ORDER=FL,FR,RL,RR:INV=" +
                  String(INV_FL) + "," + String(INV_FR) + "," + String(INV_RL) + "," + String(INV_RR));
     return;
   }
 
   if (cmd == "AGV:DIAG:1" || cmd == "AGV:DIAG:0") {
     driveObserver.enable(cmd.endsWith("1"));
-    diagnosticPart = 3;
-    sendToMaster(String("OK:AGV:DIAG:") + (driveObserver.enabled ? "1" : "0") + ":FW=2026-11-29-D1:CPR=20");
+    diagnosticPart = agv_diagnostics::kPartCount;
+    sendToMaster(String("OK:AGV:DIAG:") + (driveObserver.enabled ? "1" : "0") + ":FW=2026-11-30-D3:CPR=20");
     return; // Solo telemetría: no llama a freno, PWM ni setHolonomicTargets.
   }
 
@@ -460,10 +463,12 @@ void processAgvOrBridgeLine(String &cmd) {
       }
       const int idx = target == "ALL" ? NUM_WHEELS : target.toInt();
       lastDriveCmdMillis = millis();
-      wheelTest.start(idx, val, lastDriveCmdMillis);
-      wheelTest.apply(setWheelSigned);
+      if (driveSettings.ceiling() > 0) {
+        wheelTest.start(idx, val, lastDriveCmdMillis);
+        wheelTest.apply(setWheelSigned);
+      }
       driveObserver.command(0, 0, 0, 0, agv_diagnostics::kWheelTest);
-      sendToMaster("OK:AGV:WHEEL_TEST:" + target + "=" + String(val));
+      sendToMaster("OK:AGV:WHEEL_TEST:" + target + "=" + String(appliedPwm[idx == NUM_WHEELS ? 0 : idx]));
     }
     return;
   }
@@ -503,6 +508,7 @@ void setup() {
 
   // 3. Inicializar radio ESP-NOW principal del robot
   WiFi.mode(WIFI_STA);
+  bootId = esp_random();
   WiFi.disconnect();
   espnow_proto::lockChannel(espnow_proto::kChannel);
 
@@ -587,12 +593,22 @@ void loop() {
       interrupts();
       diagnosticSnapshot = driveObserver.capture(nowMs, counts, targetPct, appliedPwm, trimPwm,
           PULSOS_POR_VUELTA, nowMs - lastDriveCmdMillis, espNowRxQueue.dropped(), diagnosticTxFailed, bootResetReason);
+      diagnosticSnapshot.bootId = bootId;
+      diagnosticSnapshot.limitPct = driveSettings.percent;
+      diagnosticSnapshot.ceiling = driveSettings.ceiling();
+      diagnosticSnapshot.rampMs = driveSettings.rampMs;
+      diagnosticSnapshot.correction = driveSettings.correction;
+      diagnosticSnapshot.ramping = driveRamp.active;
+      diagnosticSnapshot.configChanged = driveObserver.takeConfigChange();
+      for (int i = 0; i < NUM_WHEELS; ++i) {
+        diagnosticSnapshot.requestedPwm[i] = wheelTest.active ? wheelTest.outputs[i] : requestedPwm[i];
+      }
       diagnosticPart = 0;
     }
   }
 
   // Espaciar las partes sin delay ni esperas de respuesta; control se procesa primero.
-  if (driveObserver.enabled && diagnosticPart < 3 && nowMs - lastDiagnosticPartMs >= 8) {
+  if (driveObserver.enabled && diagnosticPart < agv_diagnostics::kPartCount && nowMs - lastDiagnosticPartMs >= 8) {
     char line[espnow_proto::kMaxPayload];
     if (agv_diagnostics::format(diagnosticSnapshot, diagnosticPart, line, sizeof(line))) {
       if (!sendToMaster(String(line), espnow_proto::kMsgTelLine)) ++diagnosticTxFailed;

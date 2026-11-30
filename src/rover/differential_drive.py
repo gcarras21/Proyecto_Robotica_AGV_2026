@@ -30,6 +30,35 @@ class MecanumCommand:
     wheel_speeds: Dict[str, float]  # rad/s nominales, no realimentación de encoders
 
 
+class AGVPwmEstimate:
+    """Aproximación lineal sobre ruedas nominales, sin realimentación física."""
+
+    def __init__(self):
+        self._output = dict.fromkeys(WHEEL_ORDER, 0.0)
+
+    def step(self, nominal, max_wheel_rate, percent, ramp_ms, dt):
+        ceiling = max_wheel_rate * percent / 100
+        if ceiling == 0 or not any(nominal.values()):
+            self._output = dict.fromkeys(WHEEL_ORDER, 0.0)
+            return self._output
+        peak = max(abs(value) for value in self._output.values())
+        if peak > ceiling:
+            self._output = {wheel: value * ceiling / peak for wheel, value in self._output.items()}
+        targets = {wheel: value * percent / 100 for wheel, value in nominal.items()}
+        destinations = {wheel: targets[wheel] if previous * targets[wheel] >= 0 else 0.0
+                        for wheel, previous in self._output.items()}
+        deltas = {wheel: destinations[wheel] - previous for wheel, previous in self._output.items()}
+        peak_delta = max(abs(delta) for delta in deltas.values())
+        max_change = ceiling * max(0.0, min(0.02, dt)) * 1000 / ramp_ms
+        if peak_delta <= max_change or math.isclose(peak_delta, max_change, rel_tol=1e-12):
+            self._output = destinations
+        else:
+            fraction = max_change / peak_delta
+            self._output = {wheel: previous + deltas[wheel] * fraction
+                            for wheel, previous in self._output.items()}
+        return self._output
+
+
 @dataclass
 class OdometryPose:
     x: float = 0.0        # Posición X en mm

@@ -1,6 +1,6 @@
 # Plan de corrección por peso del AGV
 
-**Estado: propuesta para revisión del equipo. Implementación pendiente.**
+**Estado.** Implementado en la aplicación y el receptor. La prueba con carga sigue pendiente. Consulta la [guía de ensayo](PRUEBA_PWM_AGV.md).
 
 **Fecha de publicación: 30 de noviembre de 2026.**
 
@@ -170,6 +170,5 @@ La prueba física determinará el límite operativo. Si no existe un ajuste que
 consiga arrancar con carga y mantenga estable la alimentación, se documentará
 ese resultado: el software no puede garantizar resolverlo.
 
-La entrega de la futura implementación incluirá la aplicación actualizada, el ZIP
-del receptor y una guía de ensayo. Los registros permanecerán fuera de Git.
-**La publicación de este plan no implementa ninguna de estas modificaciones.**
+La entrega incluye la aplicación actualizada, el ZIP del receptor y la
+[guía de ensayo](PRUEBA_PWM_AGV.md). Los registros de pista permanecen fuera de Git.

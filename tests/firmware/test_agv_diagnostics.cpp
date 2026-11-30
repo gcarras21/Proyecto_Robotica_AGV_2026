@@ -21,8 +21,12 @@ int main() {
   assert(next.commandId == 4294967291u && next.changes == 0);
   assert(next.target10[0] == 1000 && next.pwm[1] == -152 && next.trim[2] == 3);
   assert(counts[0] == 2 && target[0] == 100 && pwm[0] == 255 && trim[0] == 1);
+  next.bootId = 0xffffffffu;
+  next.limitPct = 60; next.ceiling = 153; next.rampMs = 600;
+  next.correction = true; next.ramping = true; next.configChanged = true;
+  next.requestedPwm[0] = 196;
   char line[128];
-  for (int part = 0; part < 3; ++part) {
+  for (int part = 0; part < kPartCount; ++part) {
     assert(format(next, part, line, sizeof(line)));
     puts(line);
   }
@@ -35,7 +39,7 @@ int main() {
     next.target10[i] = -1000; next.pwm[i] = -255; next.trim[i] = -45;
     if (i < 3) next.axes10[i] = -1000;
   }
-  for (int part = 0; part < 3; ++part) {
+  for (int part = 0; part < kPartCount; ++part) {
     assert(format(next, part, line, sizeof(line)) && strlen(line) < 128);
     assert(!format(next, part, line, 8));
   }

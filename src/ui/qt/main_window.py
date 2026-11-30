@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QTabWidget, QGroupBox, QPushButton, QLabel, QSlider, QProgressBar,
     QDoubleSpinBox, QComboBox, QSplitter, QTableWidget, QTableWidgetItem,
-    QHeaderView, QMessageBox, QFrame, QScrollArea
+    QHeaderView, QMessageBox, QFrame, QScrollArea, QCheckBox
 )
 from PyQt6.QtCore import Qt, QTimer, pyqtSlot, QUrl
 from PyQt6.QtGui import QColor, QFont, QPixmap, QImage, QPainter, QPen, QDesktopServices
@@ -31,9 +31,9 @@ from src.ui.qt.workers.gamepad_worker import GamepadWorker
 from src.core.kinematics import Kinematics, JOINT_LIMITS
 from src.core.collision import CollisionEngine
 from src.core.path_planner import RRT
-from src.rover.differential_drive import DifferentialDriveBase
+from src.rover.differential_drive import AGVPwmEstimate, DifferentialDriveBase
 from src.hardware.serial_manager import SerialManager
-from src.hardware.agv_link import AGVCommandSender
+from src.hardware.agv_link import AGVCommandSender, AGVConfigLink, AGVDriveConfig, parse_config_ack
 from src.diagnostics.agv_diagnostics import AGVDiagnostics
 from src.hardware.joint_calibration import joint_to_hardware, joint_from_hardware
 import serial.tools.list_ports
@@ -96,6 +96,9 @@ class IndustrialPendantWindow(QMainWindow):
         self._last_valid_shoulder_angle = None
         self._home_calibration_pending = False
         self._agv_sender = AGVCommandSender()
+        self._agv_config = AGVConfigLink()
+        self._agv_estimate = AGVPwmEstimate()
+        self._agv_direction = None
         self.agv_diagnostics = AGVDiagnostics(settings={
             'wheel_radius_mm': ROVER_WHEEL_RADIUS, 'track_gauge_mm': ROVER_TRACK_GAUGE,
             'wheelbase_mm': ROVER_WHEELBASE, 'nominal_wheel_speed_mm_s': ROVER_MAX_LINEAR_SPEED})
@@ -133,6 +136,10 @@ class IndustrialPendantWindow(QMainWindow):
         self.agv_diag_timer = QTimer(self)
         self.agv_diag_timer.timeout.connect(self._refresh_agv_diagnostics)
         self.agv_diag_timer.start(250)
+        self.agv_config_timer = QTimer(self)
+        self.agv_config_timer.timeout.connect(self._send_due_agv_config)
+        self.agv_config_timer.start(25)
+        self._update_agv_config_request()
 
         # Actualizar cinemática inicial en el visor 3D y posicionar AGV en DEPLOY (250, 250, 90°)
         self.update_robot_state()
@@ -849,19 +856,22 @@ class IndustrialPendantWindow(QMainWindow):
         l_odom.addWidget(btn_reset_odom)
 
         p_layout.addWidget(grp_odom)
+        p_layout.addWidget(self._create_agv_config_card())
 
         # Cruceta Industrial D-Pad (Grid 3x3 simétrico + lateral Mecanum)
         grp_drive = QGroupBox("CONTROL MANUAL DIRECCIONAL")
         grid = QGridLayout(grp_drive)
         grid.setSpacing(6)
 
-        btn_strafe_l = QPushButton("↖ LAT IZQ"); btn_strafe_l.clicked.connect(lambda: self.drive_agv(0.0, 0.0, vy=150.0))
-        btn_fwd = QPushButton("▲ AVANZAR"); btn_fwd.clicked.connect(lambda: self.drive_agv(150.0, 0.0))
-        btn_strafe_r = QPushButton("LAT DER ↗"); btn_strafe_r.clicked.connect(lambda: self.drive_agv(0.0, 0.0, vy=-150.0))
-        btn_bwd = QPushButton("▼ REVERSA"); btn_bwd.clicked.connect(lambda: self.drive_agv(-150.0, 0.0))
-        btn_left = QPushButton("◄ GIRO IZQ"); btn_left.clicked.connect(lambda: self.drive_agv(0.0, 1.5))
-        btn_right = QPushButton("GIRO DER ►"); btn_right.clicked.connect(lambda: self.drive_agv(0.0, -1.5))
-        btn_stop = QPushButton("■ PARAR"); btn_stop.setObjectName("btn_danger"); btn_stop.clicked.connect(lambda: self.drive_agv(0.0, 0.0))
+        btn_strafe_l = self._agv_direction_button("↖ LAT IZQ", 0.0, 150.0, 0.0)
+        btn_fwd = self._agv_direction_button("▲ AVANZAR", 150.0, 0.0, 0.0)
+        btn_strafe_r = self._agv_direction_button("LAT DER ↗", 0.0, -150.0, 0.0)
+        btn_bwd = self._agv_direction_button("▼ REVERSA", -150.0, 0.0, 0.0)
+        btn_left = self._agv_direction_button("◄ GIRO IZQ", 0.0, 0.0, 1.5)
+        btn_right = self._agv_direction_button("GIRO DER ►", 0.0, 0.0, -1.5)
+        btn_stop = QPushButton("■ PARAR")
+        btn_stop.setObjectName("btn_danger")
+        btn_stop.pressed.connect(self._stop_agv_direction)
 
         # Altura consistente para la cruceta
         for b in [btn_strafe_l, btn_fwd, btn_strafe_r, btn_bwd, btn_left, btn_right, btn_stop]:
@@ -890,6 +900,48 @@ class IndustrialPendantWindow(QMainWindow):
         panel_scroll.setWidget(panel)
         layout.addWidget(panel_scroll, stretch=1)
         return tab
+
+    def _create_agv_config_card(self):
+        card = QGroupBox("PWM máximo del carrito")
+        layout = QVBoxLayout(card)
+        config = self._agv_config.requested
+        self.lbl_agv_pwm_requested = QLabel()
+        layout.addWidget(self.lbl_agv_pwm_requested)
+        self.agv_pwm_slider = QSlider(Qt.Orientation.Horizontal)
+        self.agv_pwm_slider.setAccessibleName("PWM máximo del carrito en porcentaje")
+        self.agv_pwm_slider.setRange(0, 100)
+        self.agv_pwm_slider.setSingleStep(1)
+        self.agv_pwm_slider.setValue(config.percent)
+        self.agv_pwm_slider.valueChanged.connect(self._update_agv_config_request)
+        self.agv_pwm_slider.sliderReleased.connect(lambda: self._update_agv_config_request(resend=True))
+        layout.addWidget(self.agv_pwm_slider)
+        self.lbl_agv_pwm_confirmed = QLabel()
+        self.lbl_agv_pwm_confirmed.setWordWrap(True)
+        layout.addWidget(self.lbl_agv_pwm_confirmed)
+        layout.addWidget(QLabel(f"Arranque progresivo: {config.ramp_ms} ms"))
+        self.agv_correction_checkbox = QCheckBox("Aplicar corrección por encoders")
+        self.agv_correction_checkbox.setChecked(config.correction)
+        self.agv_correction_checkbox.toggled.connect(self._update_agv_config_request)
+        layout.addWidget(self.agv_correction_checkbox)
+        return card
+
+    def _agv_direction_button(self, text, vx, vy, w):
+        button = QPushButton(text)
+        button.pressed.connect(lambda: self._start_agv_direction(button, vx, vy, w))
+        button.released.connect(lambda: self._stop_agv_direction(button))
+        return button
+
+    def _start_agv_direction(self, button, vx, vy, w):
+        if self._emergency_stopped:
+            return
+        self._agv_direction = button, vx, vy, w
+        self.drive_agv(vx, w, vy=vy)
+
+    def _stop_agv_direction(self, button=None):
+        if button is not None and (self._agv_direction is None or button is not self._agv_direction[0]):
+            return
+        self._agv_direction = None
+        self.drive_agv(0.0, 0.0)
 
     # =========================================================================
     # LÓGICA DE ACTUALIZACIÓN DEL ROBOT Y CINEMÁTICA
@@ -1142,7 +1194,14 @@ class IndustrialPendantWindow(QMainWindow):
     def on_agv_omni_cmd(self, vx, vy, w):
         """RT/LT avance, stick izquierdo giro, stick derecho lateral."""
         if self.gamepad_worker._needs_neutral or not self.gamepad_worker.inputs_enabled:
+            self._agv_direction = None
             vx, vy, w = 0.0, 0.0, 0.0
+        if self._agv_direction:
+            button, gui_vx, gui_vy, gui_w = self._agv_direction
+            if any((vx, vy, w)) or not button.isDown() or not button.isVisible() or not self.isActiveWindow():
+                self._agv_direction = None
+            else:
+                vx, vy, w = gui_vx, gui_vy, gui_w
         self.drive_agv(vx, w, vy=vy)
 
     def _arm_gamepad_ready(self):
@@ -1220,6 +1279,35 @@ class IndustrialPendantWindow(QMainWindow):
     # =========================================================================
     # NAVEGACIÓN Y ODOMETRÍA DEL AGV
     # =========================================================================
+    def _update_agv_config_request(self, *_signal_value, resend=False):
+        config = AGVDriveConfig(self.agv_pwm_slider.value(), self._agv_config.requested.ramp_ms,
+                                self.agv_correction_checkbox.isChecked())
+        self._agv_config.request(config, resend=resend)
+        self._observe_agv('observe_config_request', config.percent, config.ramp_ms, config.correction)
+        self.lbl_agv_pwm_requested.setText(f"PWM máximo: {config.percent}% — {config.ceiling}/255 solicitado")
+        self._refresh_agv_config_status()
+        self._send_due_agv_config()
+
+    def _refresh_agv_config_status(self):
+        reported = self._agv_config.reported()
+        if not self.is_hardware_connected:
+            text = "Simulación · velocidad estimada"
+        elif reported is None:
+            text = "Sin confirmación del ESP32 · revisa el enlace o la versión del receptor"
+        else:
+            correction = "encoders activos" if reported.correction else "corrección desactivada"
+            text = f"Confirmado por ESP32: {reported.percent}% — {reported.ceiling}/255 · {reported.ramp_ms} ms · {correction}"
+            if reported != self._agv_config.requested:
+                text += " · cambio pendiente"
+        if self.lbl_agv_pwm_confirmed.text() != text:
+            self.lbl_agv_pwm_confirmed.setText(text)
+
+    def _send_due_agv_config(self):
+        if self.is_hardware_connected and self.serial_manager:
+            attempt = self._agv_config.send_due(self.serial_manager)
+            if attempt is not None:
+                self._observe_agv('event', 'envio_config_pwm', attempt)
+
     def _send_agv_hardware(self, percentages):
         """Delega el envío de la orden ya calculada al enlace del carrito."""
         if not self.is_hardware_connected or not self.serial_manager:
@@ -1240,7 +1328,9 @@ class IndustrialPendantWindow(QMainWindow):
         self._last_agv_update_ts = now
         command = self.rover.command_holonomic(v, vy, w, ROVER_MAX_LINEAR_SPEED)
         self._observe_agv('observe_intent', v, vy, w, command.percentages)
-        wheels = command.wheel_speeds
+        limit = self._agv_config.requested
+        wheels = self._agv_estimate.step(command.wheel_speeds, ROVER_MAX_LINEAR_SPEED / self.rover.r,
+                                         limit.percent, limit.ramp_ms, dt)
         pose = self.rover.update_odometry_holonomic(
             wheels['FL'], wheels['FR'], wheels['RL'], wheels['RR'], dt=dt
         )
@@ -1257,7 +1347,7 @@ class IndustrialPendantWindow(QMainWindow):
         # Actualizar etiquetas
         self.lbl_agv_pos.setText(f"Posición: X={pose.x:.1f} mm | Y={pose.y:.1f} mm | θ={pose.theta_deg:.1f}°")
         self.lbl_agv_vels.setText(
-            f"Mecanum: FL={wheels['FL']:.1f} FR={wheels['FR']:.1f} "
+            f"Estimación Mecanum: FL={wheels['FL']:.1f} FR={wheels['FR']:.1f} "
             f"RL={wheels['RL']:.1f} RR={wheels['RR']:.1f} rad/s"
         )
         if send_hardware:
@@ -1290,6 +1380,8 @@ class IndustrialPendantWindow(QMainWindow):
 
     def start_agv_diagnostics(self):
         try:
+            config = self._agv_config.requested
+            self._observe_agv('observe_config_request', config.percent, config.ramp_ms, config.correction)
             self.agv_diagnostics.start()
             self._agv_diag_error = ''
             self._last_agv_diag_request = float('-inf')
@@ -1304,6 +1396,7 @@ class IndustrialPendantWindow(QMainWindow):
         self.agv_diag_panel.refresh(self.agv_diagnostics, self._agv_diag_error)
 
     def _refresh_agv_diagnostics(self):
+        self._refresh_agv_config_status()
         now = time.monotonic()
         last = self.agv_diagnostics.last_extended_at
         # Reintentar la petición de telemetría perdida; jamás condiciona el mando.
@@ -1358,6 +1451,9 @@ class IndustrialPendantWindow(QMainWindow):
                 if self.serial_manager.arduino:
                     self.is_hardware_connected = True
                     self._agv_sender.stop(self.serial_manager)
+                    self._agv_config.reset_connection()
+                    self._send_due_agv_config()
+                    self._refresh_agv_config_status()
                     self.gamepad_worker._needs_neutral = True
                     self.combo_ports.setEnabled(False)
                     self.btn_refresh_ports.setEnabled(False)
@@ -1375,6 +1471,8 @@ class IndustrialPendantWindow(QMainWindow):
                 self._agv_sender.stop(self.serial_manager)
                 self.serial_manager.close()
             self.is_hardware_connected = False
+            self._agv_config.reset_connection()
+            self._refresh_agv_config_status()
             self.combo_ports.setEnabled(True)
             self.btn_refresh_ports.setEnabled(True)
             self.btn_hw_connect.setText("🔌 Conectar Hardware")
@@ -1460,7 +1558,16 @@ class IndustrialPendantWindow(QMainWindow):
         if self.is_hardware_connected and self.serial_manager:
             lines = self.serial_manager.read_incoming_lines()
             for line in lines:
-                self._observe_agv('feed_line', line)
+                sample = self._observe_agv('feed_line', line)
+                config_ack = parse_config_ack(line)
+                if config_ack:
+                    self._agv_config.receive(*config_ack)
+                    self._refresh_agv_config_status()
+                    continue
+                if sample and sample['source'] == 'D3':
+                    self._agv_config.receive(AGVDriveConfig(sample['applied_limit_pct'], sample['ramp_ms'],
+                                                           bool(sample['encoder_correction'])), sample['boot_id'])
+                    self._refresh_agv_config_status()
                 if line.startswith('OK:HOME_SAVED_NVS:') and self._home_calibration_pending:
                     self._home_calibration_pending = False
                     self._last_valid_shoulder_angle = 90.0
@@ -1472,7 +1579,7 @@ class IndustrialPendantWindow(QMainWindow):
                     self.statusBar().showMessage(f"ESP32 confirmó inversión de motor/encoder: {line.split('=',1)[1]}")
                     continue
                 if line.startswith('TEL:AGV:'):
-                    if hasattr(self, 'lbl_agv_hw_tel') and not line.startswith('TEL:AGV:D2:'):
+                    if hasattr(self, 'lbl_agv_hw_tel') and not line.startswith(('TEL:AGV:D2:', 'TEL:AGV:D3:')):
                         self.lbl_agv_hw_tel.setText(f"HW AGV: {line[8:]}")
                     continue
                 if line.startswith('ERR:'):
@@ -1617,6 +1724,7 @@ class IndustrialPendantWindow(QMainWindow):
     def emergency_stop(self):
         """Bloquea el control manual, cancela la ruta y envía STOP al firmware."""
         self._emergency_stopped = True
+        self._agv_direction = None
         self.gamepad_worker.set_inputs_enabled(False)
         self._cancel_trajectory()
         self._agv_sender.reset()
@@ -1642,6 +1750,7 @@ class IndustrialPendantWindow(QMainWindow):
         was_recording = self.agv_diagnostics.recording
         self._observe_agv('stop')
         self.agv_diag_timer.stop()
+        self.agv_config_timer.stop()
         if self.gamepad_worker:
             self.gamepad_worker.stop()
         if self.camera:

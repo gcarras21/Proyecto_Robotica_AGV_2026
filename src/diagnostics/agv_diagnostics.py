@@ -23,9 +23,11 @@ BASE_FIELDS = ['pc_utc', 'elapsed_s', 'source', 'sample_id', 'mcu_ms', 'window_m
                'received_vx_pct', 'received_vy_pct', 'received_w_pct', 'host_sent_elapsed_s',
                'send_to_receive_ms', 'intent_vx_mm_s', 'intent_vy_mm_s', 'intent_w_rad_s',
                'input_rt', 'input_lt', 'input_left_x', 'input_right_x', 'input_right_y',
+               'requested_limit_pct', 'applied_limit_pct', 'applied_ceiling', 'ramp_ms',
+               'encoder_correction', 'ramping', 'config_changed', 'boot_id',
                'battery_v', 'current_a', 'notes']
 SAMPLE_FIELDS = BASE_FIELDS + [f'{wheel}_{field}' for wheel in WHEELS
-                              for field in ('target_pct', 'pwm', 'trim', 'rpm_mag', 'pulses')]
+                              for field in ('target_pct', 'requested_pwm', 'pwm', 'trim', 'rpm_mag', 'pulses')]
 
 
 def action_label(vx, vy, w):
@@ -40,13 +42,19 @@ def action_label(vx, vy, w):
 
 
 def parse_diagnostic_part(line):
-    """Valida tramas D2 completas. Los valores ausentes nunca se rellenan con cero."""
-    if not line.startswith('TEL:AGV:D2:'):
+    """Valida tramas D2 y D3 completas sin rellenar campos ausentes."""
+    if not line.startswith(('TEL:AGV:D2:', 'TEL:AGV:D3:')):
         return None
     try:
-        _, _, _, part, data = line.split(':', 4)
+        _, _, version, part, data = line.split(':', 4)
         values = [int(value) for value in data.split(',')]
+        boot_id = None
         expected = {'C': 12, 'W': 13, 'E': 7}
+        if version == 'D3':
+            if len(values) < 2 or not 0 <= values[1] <= 0xffffffff:
+                return None
+            boot_id = values.pop(1)
+            expected['Q'] = 11
         if part not in expected or len(values) != expected[part]:
             return None
         seq = values[0]
@@ -66,13 +74,24 @@ def parse_diagnostic_part(line):
             if any(abs(v) > 1000 for v in target) or any(abs(v) > 255 for v in pwm + trim):
                 return None
             fields = dict(target=[v / 10 for v in target], pwm=pwm, trim=trim)
-        else:
+        elif part == 'E':
             _, dt, cpr, *pulses = values
             if not 0 <= dt <= 0xffffffff or not 1 <= cpr <= 65535:
                 return None
             if any(not 0 <= v <= 0xffffffff for v in pulses):
                 return None
             fields = dict(window_ms=dt, cpr=cpr, pulses=pulses)
+        else:
+            _, percent, ceiling, ramp, correction, ramping, changed, *requested = values
+            if (not 0 <= percent <= 100 or ceiling != (percent * 255 + 50) // 100 or
+                    not 1 <= ramp <= 65535 or any(flag not in (0, 1) for flag in (correction, ramping, changed)) or
+                    any(abs(pwm) > 300 for pwm in requested)):
+                return None
+            fields = dict(applied_limit_pct=percent, applied_ceiling=ceiling, ramp_ms=ramp,
+                          encoder_correction=correction, ramping=ramping, config_changed=changed,
+                          requested_pwm=requested)
+        if boot_id is not None:
+            fields['boot_id'] = boot_id
         return part, seq, fields
     except (ValueError, TypeError):
         return None
@@ -157,6 +176,11 @@ class AGVDiagnostics:
         self._quiet_high_pwm_ms = [0.0] * 4
         self.bad_frames = self.incomplete_samples = 0
         self.completed_ids = deque(maxlen=64)
+        self._old_boot_ids = deque(maxlen=16)
+        self._stream = None
+        self._last_config = None
+        self._previous_ramping = False
+        self._requested_limit_pct = None
 
     def start(self):
         if self.recording:
@@ -164,15 +188,19 @@ class AGVDiagnostics:
         if self.writer and not self.writer.finished.is_set():
             raise RuntimeError('El registro anterior todavía se está guardando')
         self.started_at = time.monotonic()
-        self.sent.clear(); self.parts.clear(); self.completed_ids.clear()
+        self.sent.clear()
+        self.parts.clear()
+        self.completed_ids.clear()
         self._last_seq = self._last_mcu_ms = None
+        self._last_config = None
+        self._previous_ramping = False
         self.latest = None
         self.latest_at = self.last_extended_at = None
         self._quiet_high_pwm_ms = [0.0] * 4
         self._last_intent_key = None
         self.bad_frames = self.incomplete_samples = 0
         name = datetime.now().astimezone().strftime('%Y-%m-%d_%H-%M-%S_%f')
-        metadata = {'schema': 'agv-diagnostics/1', 'started_utc': utc_now(),
+        metadata = {'schema': 'agv-diagnostics/2', 'started_utc': utc_now(),
                     'wheel_order': WHEELS, 'settings': self.settings,
                     'voltage_sensor': None, 'current_sensor': None,
                     'encoder_direction_measured': False, 'automatic_control_actions': False,
@@ -182,7 +210,8 @@ class AGVDiagnostics:
         self.writer = SessionWriter(self.output_root/name, metadata)
         self.recording = True
         self.writer.start()
-        self.event('inicio', {'intent': self.intent, 'inputs': self.inputs})
+        self.event('inicio', {'intent': self.intent, 'inputs': self.inputs,
+                              'requested_limit_pct': self._requested_limit_pct})
         return self.writer.folder
 
     def stop(self):
@@ -220,6 +249,10 @@ class AGVDiagnostics:
             while len(self.sent) > 4096:
                 self.sent.popitem(last=False)
 
+    def observe_config_request(self, percent, ramp_ms, correction):
+        self._requested_limit_pct = percent
+        self.event('config_solicitada', dict(percent=percent, ramp_ms=ramp_ms, correction=correction))
+
     def mark(self, text):
         self.event('marca_operador', {'text': str(text)[:1000] or 'Evento observado en pista'})
 
@@ -228,40 +261,55 @@ class AGVDiagnostics:
             return None
         now = time.monotonic()
         self.event('recepcion', {'line': line})
-        if line.startswith('TEL:AGV:D2:'):
+        if line.startswith(('TEL:AGV:D2:', 'TEL:AGV:D3:')):
             parsed = parse_diagnostic_part(line)
             if not parsed:
                 self.bad_frames += 1
                 return None
             part, seq, fields = parsed
-            # Un reinicio crea una época nueva. Un paquete viejo aislado no es un
-            # diagnóstico eléctrico: se deja anotado como reinicio/reordenamiento.
-            if part == 'C' and self._last_mcu_ms is not None:
+            version = line.split(':', 3)[2]
+            boot_id = fields.get('boot_id')
+            stream = version, boot_id
+            if boot_id is not None and boot_id in self._old_boot_ids:
+                return None
+            if version == 'D2' and part == 'C' and stream == self._stream and self._last_mcu_ms is not None:
                 delta = (fields['mcu_ms'] - self._last_mcu_ms) & 0xffffffff
                 if (delta > 0x80000000 and seq < (self._last_seq or 0) and
                         self._last_mcu_ms - fields['mcu_ms'] > 1000):
                     self.event('reloj_esp32_reiniciado_o_reordenado', fields)
+                    self._stream = None
                     self.completed_ids.clear()
-                    self._last_seq = self._last_mcu_ms = None
                     self.parts.clear()
-            if seq in self.completed_ids:
+            if stream == self._stream and seq in self.completed_ids:
                 return None
-            group = self.parts.setdefault(seq, {'since': now})
+            key = stream, seq
+            group = self.parts.setdefault(key, {'since': now})
             group[part] = fields
             for old in list(self.parts):
                 if len(self.parts) > 32 or now - self.parts[old]['since'] > 2:
                     del self.parts[old]
                     self.incomplete_samples += 1
-            if seq not in self.parts:
+            required = ('C', 'W', 'E', 'Q') if version == 'D3' else ('C', 'W', 'E')
+            if key not in self.parts or not all(name in group for name in required):
                 return None
-            if not all(key in group for key in ('C', 'W', 'E')):
-                return None
-            self.parts.pop(seq, None)
+            self.parts.pop(key)
+            if stream != self._stream:
+                previous_boot = self._stream[1] if self._stream else None
+                if previous_boot is not None and boot_id is not None:
+                    self._old_boot_ids.append(previous_boot)
+                    self.event('reinicio_esp32', dict(previous_boot=previous_boot, boot_id=boot_id,
+                                                     reset_reason=group['C']['reset_reason']))
+                self._stream = stream
+                self.completed_ids.clear()
+                self._last_seq = self._last_mcu_ms = None
+                self._last_config = None
+                self._previous_ramping = False
+                self._quiet_high_pwm_ms = [0.0] * 4
             if self._last_seq is not None and ((seq - self._last_seq) & 0xffffffff) > 0x80000000:
                 self.event('muestra_fuera_de_orden', {'sample_id': seq, 'last_sample_id': self._last_seq})
                 return None
             self.completed_ids.append(seq)
-            sample = self._make_sample(seq, group, now)
+            sample = self._make_sample(version, seq, group, now)
             self.last_extended_at = now
         elif line.startswith('TEL:AGV:PWM:') and (self.last_extended_at is None or now - self.last_extended_at > 1.0):
             sample = self._legacy_sample(line)
@@ -275,8 +323,8 @@ class AGVDiagnostics:
             self.writer.submit('sample', dict(sample))
         return sample
 
-    def _make_sample(self, seq, group, now):
-        row = dict(self._stamp(), source='D2', sample_id=seq, **group['C'])
+    def _make_sample(self, version, seq, group, now):
+        row = dict(self._stamp(), source=version, sample_id=seq, **group['C'])
         row['window_ms'], row['cpr'] = group['E']['window_ms'], group['E']['cpr']
         row['mode'] = MODES[row['mode']]
         row['received_action'] = action_label(*(row[f'received_{axis}_pct'] for axis in ('vx', 'vy', 'w')))
@@ -287,6 +335,19 @@ class AGVDiagnostics:
         row['mixed_window'] = int(row['command_changes'] > 0 or row['window_ms'] == 0)
         row['battery_v'] = row['current_a'] = ''
         notes = []
+        if version == 'D3':
+            config = {key: value for key, value in group['Q'].items() if key != 'requested_pwm'}
+            row.update(config, requested_limit_pct=self._requested_limit_pct)
+            current = row['applied_limit_pct'], row['ramp_ms'], row['encoder_correction']
+            changed = row['config_changed'] or (self._last_config is not None and current != self._last_config)
+            row['config_changed'] = int(changed)
+            if changed:
+                notes.append('ventana con cambio de configuración PWM')
+            if row['ramping'] or self._previous_ramping:
+                notes.append('ventana con rampa PWM')
+            row['mixed_window'] = int(row['mixed_window'] or changed or row['ramping'] or self._previous_ramping)
+            self._last_config = current
+            self._previous_ramping = bool(row['ramping'])
         if matched:
             for axis, value in zip(('vx', 'vy', 'w'), matched['percentages']):
                 row[f'sent_{axis}_pct'] = value
@@ -301,7 +362,7 @@ class AGVDiagnostics:
                 notes.append('orden recibida difiere de su ID enviado')
         else:
             notes.append('orden sin correlacion de host')
-        if row['mixed_window']:
+        if row['command_changes'] > 0 or not row['window_ms']:
             notes.append('ventana con cambio de orden o inicial')
         if row['mode'] == 'paro_enlace_preexistente':
             notes.append('firmware reporta paro de enlace preexistente')
@@ -318,7 +379,13 @@ class AGVDiagnostics:
                 row[f'{wheel}_{field}'] = value if value is not None else ''
             steady = (not row['mixed_window'] and row['mode'] == 'conduccion' and
                       row['command_age_ms'] < 300 and row['sample_gap'] == 0 and abs(target) >= 25)
-            if steady and abs(pwm) >= 180 and pulses == 0:
+            high_pwm = 180
+            if version == 'D3':
+                row[f'{wheel}_requested_pwm'] = group['Q']['requested_pwm'][i]
+                if abs(pwm) > row['applied_ceiling']:
+                    notes.append(f'{wheel}: PWM excede techo reportado')
+                high_pwm = max(55, min(180, math.ceil(0.9 * row['applied_ceiling'])))
+            if steady and abs(pwm) >= high_pwm and pulses == 0:
                 self._quiet_high_pwm_ms[i] += row['window_ms']
             else:
                 self._quiet_high_pwm_ms[i] = 0
@@ -352,7 +419,9 @@ def write_report(folder):
     folder = Path(folder)
     with (folder/'muestras.csv').open(encoding='utf-8', newline='') as stream:
         rows = list(csv.DictReader(stream))
-    correlated = [row for row in rows if row['source'] == 'D2' and row['matched_host_command'] == '1']
+    correlated = [row for row in rows if row['source'] in ('D2', 'D3') and row['matched_host_command'] == '1']
+    configured = [row for row in rows if row.get('applied_limit_pct')]
+    boots = {row['boot_id'] for row in configured if row.get('boot_id')}
     lines = ['# Diagnóstico del AGV en pista', '', f'Muestras: {len(rows)}. Con orden correlacionada por ID: {len(correlated)}.', '',
              'Este informe observa; no modifica el control ni demuestra una causa eléctrica.',
              'Corriente, voltaje y torque: **no medidos**. RPM es magnitud del encoder de un canal.',
@@ -364,15 +433,21 @@ def write_report(folder):
         rpm = max((float(r[f'{wheel}_rpm_mag']) for r in rows if r[f'{wheel}_rpm_mag']), default=0)
         count = sum(f'{wheel}: PWM alto sin pulsos sostenidos' in r['notes'] for r in rows)
         lines.append(f'| {wheel} | {pwm:.0f}/255 | {rpm:.1f} | {count} |')
+    if configured:
+        limits = sorted({int(row['applied_limit_pct']) for row in configured})
+        lines += ['', 'Límites aplicados observados: ' + ', '.join(f'{pct}%' for pct in limits) + '.',
+                  f'Identificadores de arranque observados: {len(boots)}.']
     lines += ['', '## Momentos para revisar', '']
     findings = [r for r in rows if ('PWM alto sin pulsos sostenidos' in r['notes'] or
-                'respuesta desigual' in r['notes'] or r['mode'] == 'paro_enlace_preexistente' or r['sample_gap'] not in ('', '0'))]
+                'respuesta desigual' in r['notes'] or 'excede techo' in r['notes'] or
+                r['mode'] == 'paro_enlace_preexistente' or
+                r['sample_gap'] not in ('', '0') or r.get('config_changed') == '1')]
     for row in findings[:100]:
         lines.append(f"- {float(row['elapsed_s']):.2f} s; {row['received_action'] or 'sin orden correlacionada'}: {row['notes']}")
     if not findings:
         lines.append('No se observaron estos patrones en los datos recibidos; esto no certifica el montaje ni la alimentación.')
     if not correlated:
-        lines.append('Falta telemetría D2 correlacionada: revisar firmware y enlace antes de atribuir una respuesta pobre a los motores.')
+        lines.append('Falta telemetría D2/D3 correlacionada: revisar firmware y enlace antes de atribuir una respuesta pobre a los motores.')
     if any(r['reset_reason'] == '9' for r in rows):
         lines.append('El ESP32 informa BROWNOUT como motivo de su último arranque. Puede ser previo a esta sesión; no es un voltímetro.')
     lines += ['', '## Marcas del operador', '']
@@ -406,6 +481,10 @@ def plot_session(folder, rows):
     times = [float(row['elapsed_s']) for row in points]
     for field, label in (('received_vx_pct', 'Avance'), ('received_vy_pct', 'Lateral'), ('received_w_pct', 'Giro')):
         axes[0].plot(times, [float(r[field]) if r[field] else math.nan for r in points], label=label)
+    limits = [float(row['applied_ceiling']) if row.get('applied_ceiling') else math.nan for row in points]
+    if any(math.isfinite(limit) for limit in limits):
+        axes[1].step(times, limits, where='post', color='black', linestyle='--', label='Techo aplicado')
+        axes[1].step(times, [-limit for limit in limits], where='post', color='black', linestyle='--')
     for wheel in WHEELS:
         for axis, field in ((axes[1], 'pwm'), (axes[2], 'rpm_mag')):
             axis.plot(times, [float(r[f'{wheel}_{field}']) if r[f'{wheel}_{field}'] else math.nan for r in points], label=wheel)

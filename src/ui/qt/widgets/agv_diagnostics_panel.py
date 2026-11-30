@@ -26,8 +26,8 @@ class AGVDiagnosticsPanel(QGroupBox):
         for label in (self.intent, self.received):
             label.setWordWrap(True)
             layout.addWidget(label)
-        self.table = QTableWidget(4, 6)
-        self.table.setHorizontalHeaderLabels(['Rueda', 'Objetivo %', 'PWM', 'RPM |mag|', 'Pulsos', 'Trim'])
+        self.table = QTableWidget(4, 7)
+        self.table.setHorizontalHeaderLabels(['Rueda', 'Objetivo %', 'PWM real', 'RPM |mag|', 'Pulsos', 'Trim', 'PWM previo'])
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -35,7 +35,7 @@ class AGVDiagnosticsPanel(QGroupBox):
         self.table.setMaximumHeight(170)
         for i, wheel in enumerate(WHEELS):
             self.table.setItem(i, 0, QTableWidgetItem(wheel))
-            for column in range(1, 6):
+            for column in range(1, 7):
                 self.table.setItem(i, column, QTableWidgetItem('—'))
         layout.addWidget(self.table)
         self.observations = QLabel('Corriente y voltaje: no medidos. Encoders de un canal; sentido real no medido.')
@@ -100,17 +100,22 @@ class AGVDiagnosticsPanel(QGroupBox):
         if not latest or stale:
             self.received.setText('Sin telemetría fresca. El diagnóstico no limita el mando.')
             for row in range(4):
-                for column in range(1, 6):
+                for column in range(1, 7):
                     self.table.item(row, column).setText('—')
             self.observations.setText('Sin datos frescos no se infiere falta de fuerza. Corriente y voltaje no medidos.')
             return
-        if latest['source'] == 'D2':
-            self.received.setText('ESP32: ' + latest['received_action'].replace('_', ' ') +
-                                  f" · ventana {latest['window_ms']} ms · ID {'confirmado' if latest['matched_host_command'] else 'sin correlación'}")
+        if latest['source'] in ('D2', 'D3'):
+            text = ('ESP32: ' + latest['received_action'].replace('_', ' ') +
+                    f" · ventana {latest['window_ms']} ms · ID {'confirmado' if latest['matched_host_command'] else 'sin correlación'}")
+            if latest['source'] == 'D3':
+                text += f" · techo {latest['applied_ceiling']}/255"
+                if latest['ramping']:
+                    text += " · rampa activa"
+            self.received.setText(text)
         else:
             self.received.setText('Telemetría básica: actualizar firmware para recibir ID y pulsos crudos.')
         for row, wheel in enumerate(WHEELS):
-            for column, field in enumerate(('target_pct', 'pwm', 'rpm_mag', 'pulses', 'trim'), 1):
+            for column, field in enumerate(('target_pct', 'pwm', 'rpm_mag', 'pulses', 'trim', 'requested_pwm'), 1):
                 value = latest.get(f'{wheel}_{field}')
                 self.table.item(row, column).setText('—' if value in (None, '') else f'{value:.1f}' if field in ('target_pct', 'rpm_mag') else str(value))
         notes = latest.get('notes') or 'Datos recibidos; no identifican por sí solos una causa eléctrica.'

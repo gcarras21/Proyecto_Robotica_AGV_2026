@@ -30,7 +30,8 @@ def run_cpp(tmp_path, name):
     subprocess.run(command + ['-std=c++17', '-O2', '-UNDEBUG', '-I', str(root/'codigos esp32 temporales'/'AGV_ESPNow'),
                    str(root/'tests'/'firmware'/(name + '.cpp')), '-o', str(program)],
                    check=True, capture_output=True, text=True, timeout=240)
-    result = subprocess.run([str(program)], check=True, capture_output=True, text=True, timeout=10)
+    result = subprocess.run([str(program)], capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout
 
 
@@ -49,10 +50,18 @@ def test_cpp_diagnostics_is_passive_and_packets_fit_transport(tmp_path):
     output = run_cpp(tmp_path, 'test_agv_diagnostics')
     assert 'C++ passive AGV diagnostics checks passed' in output
     from src.diagnostics.agv_diagnostics import parse_diagnostic_part
-    frames = [parse_diagnostic_part(line) for line in output.splitlines() if line.startswith('TEL:AGV:D2:')]
-    assert len(frames) == 3
+    frames = [parse_diagnostic_part(line) for line in output.splitlines() if line.startswith('TEL:AGV:D3:')]
+    assert len(frames) == 4
+    assert {frame[2]["boot_id"] for frame in frames} == {0xffffffff}
     assert frames[0][2]['command_id'] == 4294967291
     assert frames[2][2]['pulses'] == [5, 3, 0, 0]
+    assert frames[3][2]['applied_ceiling'] == 153
+    assert frames[3][2]['requested_pwm'][0] == 196
+
+
+def test_cpp_pwm_ceiling_trim_ramp_and_wheel_test(tmp_path):
+    output = run_cpp(tmp_path, 'test_agv_pwm')
+    assert 'C++ AGV PWM checks passed' in output
 
 
 if __name__ == '__main__':

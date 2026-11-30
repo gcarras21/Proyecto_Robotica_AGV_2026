@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">
+<rect width="210" height="297" fill="white"/>
+<text x="105" y="24" text-anchor="middle" font-family="sans-serif" font-size="5">ARRIBA DEL TABLERO - fila de IDs 3 y 0</text>
+<text x="105" y="38" text-anchor="middle" font-family="sans-serif" font-size="4">ArUco ID 4 | DICT_6X6_250 | lado negro 50 mm</text>
+<g transform="rotate(90 105 115)">
+<rect x="80.000000" y="90.000000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="86.250000" y="90.000000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="92.500000" y="90.000000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="98.750000" y="90.000000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="105.000000" y="90.000000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="111.250000" y="90.000000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="117.500000" y="90.000000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="123.750000" y="90.000000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="80.000000" y="96.250000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="98.750000" y="96.250000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="111.250000" y="96.250000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="123.750000" y="96.250000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="80.000000" y="102.500000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="92.500000" y="102.500000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="98.750000" y="102.500000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="105.000000" y="102.500000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="111.250000" y="102.500000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="117.500000" y="102.500000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="123.750000" y="102.500000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="80.000000" y="108.750000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="86.250000" y="108.750000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="123.750000" y="108.750000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="80.000000" y="115.000000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="86.250000" y="115.000000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="98.750000" y="115.000000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="117.500000" y="115.000000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="123.750000" y="115.000000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="80.000000" y="121.250000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="105.000000" y="121.250000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="111.250000" y="121.250000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="117.500000" y="121.250000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="123.750000" y="121.250000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="80.000000" y="127.500000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="86.250000" y="127.500000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="98.750000" y="127.500000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="111.250000" y="127.500000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="123.750000" y="127.500000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="80.000000" y="133.750000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="86.250000" y="133.750000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="92.500000" y="133.750000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="98.750000" y="133.750000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="105.000000" y="133.750000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="111.250000" y="133.750000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="117.500000" y="133.750000" width="6.250000" height="6.250000" fill="black"/>
+<rect x="123.750000" y="133.750000" width="6.250000" height="6.250000" fill="black"/>
+</g>
+<text x="105" y="169" text-anchor="middle" font-family="sans-serif" font-size="4">Imprimir 100%. Desactivar ajuste a pagina.</text>
+<text x="105" y="181" text-anchor="middle" font-family="sans-serif" font-size="4">Medir 50 mm en el lado negro, sin margen blanco.</text>
+<text x="105" y="193" text-anchor="middle" font-family="sans-serif" font-size="4">Conservar margen blanco. Esta hoja ya incluye el giro del perfil.</text>
+</svg>

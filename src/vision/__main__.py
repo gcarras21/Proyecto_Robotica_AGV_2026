@@ -54,6 +54,9 @@ def build_parser():
     sub = parser.add_subparsers(dest='command', required=True)
     patterns = sub.add_parser('patterns', help='Crear tablero y ArUco SVG imprimibles')
     patterns.add_argument('--output', type=Path, default=LOCAL_DIR / 'patrones')
+    patterns.add_argument('--dictionary', default='DICT_4X4_50', help='Por ejemplo DICT_6X6_250 para el tablero de la práctica')
+    patterns.add_argument('--marker-mm', type=float, default=40, help='Lado negro exterior del ArUco (10–50 mm)')
+    patterns.add_argument('--ids', nargs='+', type=int, help='IDs a imprimir; por defecto 0–6')
     init = sub.add_parser('init-scene', help='Copiar plantilla de medidas (sin inventar valores)')
     init.add_argument('--output', type=Path, default=LOCAL_DIR / 'scene.json')
     calibration = sub.add_parser('calibrate', help='Calibrar intrínsecos con fotos originales')
@@ -86,7 +89,7 @@ def build_parser():
 
 def run(args):
     if args.command == 'patterns':
-        files = generate_patterns(args.output)
+        files = generate_patterns(args.output, args.dictionary, args.marker_mm, args.ids)
         print(f'{len(files)} SVG creados en {args.output}. Imprimir al 100% y medir.')
         return 0
     if args.command == 'init-scene':

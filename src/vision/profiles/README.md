@@ -1,0 +1,77 @@
+# Tablero portátil de 49 × 47 cm
+
+Perfil: `tablero_490x470_6x6.json`. Usa el centro del ArUco 4 como origen (0,0,0),
++X a la derecha y +Y hacia arriba de la foto anotada; +Z sale del tablero.
+Las medidas confirmadas por el usuario son entre centros, no entre bordes:
+490 mm entre columnas, 470 mm entre filas, 230 mm del 4 a la fila superior,
+240 mm a la inferior y 245 mm a cada columna. Los cinco lados negros miden 50 mm.
+
+## IDs comprobados en la foto
+
+Los rótulos dibujados sobre la foto no coinciden con los códigos impresos. La
+detección con OpenCV dio este orden, que es el que utiliza el perfil:
+
+| Posición en la foto | Rótulo del dibujo | ID leído | X mm | Y mm |
+| --- | --- | --- | --- | --- |
+| Arriba izquierda | 0 | 3 | -245 | 230 |
+| Arriba derecha | 1 | 0 | 245 | 230 |
+| Abajo derecha | 2 | 1 | 245 | -240 |
+| Abajo izquierda | 3 | 2 | -245 | -240 |
+| Centro | 4 | 4, patrón interior comprobado | 0 | 0 |
+
+Las cuatro esquinas se detectaron con los diccionarios 6x6_50/100/250/1000,
+que comparten esos códigos; no se identificaron con 4x4_50. Se elige 6x6_250
+como diccionario compatible. Los futuros marcadores 5 y 6 deben generarse en
+ese mismo diccionario. El perfil general 4x4 del proyecto se conserva para otros montajes.
+
+Los impresos de la foto están girados aproximadamente un cuarto de vuelta
+horario respecto al patrón canónico: `yaw_deg=-90`. Verificar su alineación
+al probar el video calibrado. Si se gira o se vuelve a pegar un marcador,
+hay que actualizar su orientación; mover el tablero entero no altera estos offsets.
+
+El patrón interior del central coincide exactamente con el ID 4 al examinar
+sus celdas, pero el detector normal no encontró sus cuatro esquinas en esa foto.
+No se fuerza su aceptación ni se reduce la comprobación del quinto marcador.
+Comprobarlo con la cámara real y, si sigue sin detectarse, reimprimirlo manteniendo
+borde negro completo, margen blanco y superficie plana.
+
+Está disponible el [ArUco 4 listo en A4](aruco_4_6x6_50mm_A4.svg), con lado negro
+50 mm y el giro de este perfil ya incorporado. La parte superior de la hoja
+se orienta hacia la fila de los IDs 3 y 0. No requiere un giro adicional.
+Imprimir al 100 %, sin ajuste a página, y comprobar los 50 mm con regla.
+
+Como alternativa, para generar **solo el 4 canónico** con el generador:
+
+```powershell
+python -m src.vision patterns --dictionary DICT_6X6_250 --marker-mm 50 --ids 4 --output src/vision/local/reimpresion_4
+```
+
+Se crean un SVG individual y una hoja A4 canónicos, además del patrón de ajedrez habitual.
+En esa alternativa, para conservar `yaw_deg=-90`, colocar el marcador girado 90°
+en sentido horario respecto al SVG canónico, visto desde arriba de este tablero.
+
+## Cargar en la interfaz naranja
+
+1. Sincronizar el código y abrir `main_qt.py`.
+2. En **Visión Artificial → Cargar medidas del marco/base/pieza**, elegir
+   `src/vision/profiles/tablero_490x470_6x6.json`.
+3. En la computadora identificada por el usuario, **Cámara / video = 1**.
+4. Usar **Iniciar Cámara** para comprobar los cinco IDs; la vista previa permite
+   detectar sin calibración y sin mover el brazo.
+
+Para completar los campos de base y pieza, guardar una copia de este perfil en
+`src/vision/local/scene.json` y rellenar medidas reales. Sus valores siguen en `null`;
+no se asigna automáticamente el tamaño de los marcadores del marco a los del robot/pieza.
+
+El tablero puede transportarse a la entrega: si conserva medidas y rigidez, estas
+coordenadas siguen sirviendo. Se recalcula la pose respecto a la cámara en cada frame.
+Debe quedar plano; doblarlo o despegar/reubicar sus marcadores cambia la geometría.
+
+El robot no necesita una posición fija respecto al tablero: el ArUco 6 localiza su
+montaje. Sí se necesita el offset **fijo del 6 respecto al origen del brazo**, además
+de las alturas de los marcadores y del offset del 5 al punto de agarre.
+
+Esta foto es solo referencia del tablero y lectura de códigos. Falta calibrar la
+cámara real del teléfono por Camo y comprobar las medidas con ese video. La calibración
+de lente con tablero de ajedrez y las medidas del marco ArUco cumplen funciones distintas;
+esta configuración no las considera equivalentes ni sustituye una por otra.

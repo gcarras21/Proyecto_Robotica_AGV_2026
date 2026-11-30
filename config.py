@@ -14,7 +14,7 @@ BAUD_RATE = 115200
 
 # --- Calibración y Límites de la Garra (Gripper) ---
 GRIPPER_CLOSED_DEG = 160.0  # Ángulo de pinza cerrada según calibración
-GRIPPER_OPEN_DEG = 120.0    # Ángulo de pinza abierta según calibración
+GRIPPER_OPEN_DEG = 35.0     # Ángulo de pinza abierta según calibración
 
 JOINT_LIMITS = {
     'B': {'min': -180, 'max': 180, 'init': 0},
@@ -22,7 +22,7 @@ JOINT_LIMITS = {
     'C': {'min': 0, 'max': 180, 'init': 0},   # Codo (0° = vertical arriba según Foto 1 y calibración)
     'P': {'min': 0, 'max': 180, 'init': 90},  # Pitch (90° = horizontal al frente según Foto 4, 0° = arriba según Foto 5)
     'Y': {'min': 0, 'max': 180, 'init': 90},  # Roll axial de muñeca (0° izq, 90° centro, 180° der)
-    'G': {'min': 0, 'max': 180, 'init': int(round(GRIPPER_CLOSED_DEG))}  # Gripper (160° cerrado, 120° abierto según calibración)
+    'G': {'min': 0, 'max': 180, 'init': int(round(GRIPPER_CLOSED_DEG))}  # Gripper (160° cerrado, 35° abierto según calibración)
 }
 
 # Conversión de coordenadas del modelo a objetivos angulares del firmware.
@@ -99,7 +99,7 @@ if os.path.exists(_calib_file):
             if "gripper_limits" in _data:
                 _g = _data["gripper_limits"]
                 GRIPPER_CLOSED_DEG = float(_g.get("closed_deg", 160))
-                GRIPPER_OPEN_DEG = float(_g.get("open_deg", 120))
+                GRIPPER_OPEN_DEG = float(_g.get("open_deg", 35))
                 JOINT_LIMITS['G']['init'] = int(round(GRIPPER_CLOSED_DEG))
                 SERVO_CALIBRATION['G']['points'] = [
                     (0, 0),

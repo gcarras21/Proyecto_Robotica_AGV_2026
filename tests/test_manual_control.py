@@ -572,9 +572,9 @@ def test_gripper_toggle_calibrated_range_and_button_a(window):
 
     # Toggle 1: abrir
     window.toggle_gripper()
-    assert window.servos['G'] == GRIPPER_OPEN_DEG == 120.0
+    assert window.servos['G'] == GRIPPER_OPEN_DEG == 35.0
     assert "Abierta" in window.lbl_m2_gripper.text()
-    assert "120" in window.lbl_m2_gripper.text()
+    assert "35" in window.lbl_m2_gripper.text()
 
     # Toggle 2: cerrar
     window.toggle_gripper()
@@ -584,7 +584,7 @@ def test_gripper_toggle_calibrated_range_and_button_a(window):
 
     # on_arm_gripper_cmd (invocado por botón A del mando del brazo)
     window.on_arm_gripper_cmd()
-    assert window.servos['G'] == GRIPPER_OPEN_DEG == 120.0
+    assert window.servos['G'] == GRIPPER_OPEN_DEG == 35.0
 
     # Acciones rápidas de calibración
     window.set_gripper_deg(145)

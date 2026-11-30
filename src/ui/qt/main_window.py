@@ -1363,7 +1363,7 @@ class IndustrialPendantWindow(QMainWindow):
 
     def save_current_as_gripper_closed(self):
         """Fija la posición actual del slider de Garra como ángulo CERRADO y guarda en JSON."""
-        val = float(self.servos.get('G', 160))
+        val = float(self.servos.get('G', GRIPPER_CLOSED_DEG))
         self.gripper_closed_deg = val
         if hasattr(self, 'lbl_calib_closed'):
             self.lbl_calib_closed.setText(f"Cerrado: {int(round(val))}°")
@@ -1372,7 +1372,7 @@ class IndustrialPendantWindow(QMainWindow):
 
     def save_current_as_gripper_open(self):
         """Fija la posición actual del slider de Garra como ángulo ABIERTO y guarda en JSON."""
-        val = float(self.servos.get('G', 120))
+        val = float(self.servos.get('G', GRIPPER_OPEN_DEG))
         self.gripper_open_deg = val
         if hasattr(self, 'lbl_calib_open'):
             self.lbl_calib_open.setText(f"Abierto: {int(round(val))}°")

@@ -1,10 +1,16 @@
-# Tablero portátil de 49 × 47 cm
+# Tablero portátil de 45.5 × 47.7 cm
 
 Perfil: `tablero_490x470_6x6.json`. Usa el centro del ArUco 4 como origen (0,0,0),
 +X a la derecha y +Y hacia arriba de la foto anotada; +Z sale del tablero.
-Las medidas confirmadas por el usuario son entre centros, no entre bordes:
-490 mm entre columnas, 470 mm entre filas, 230 mm del 4 a la fila superior,
-240 mm a la inferior y 245 mm a cada columna. Los cinco lados negros miden 50 mm.
+Las medidas actuales aceptadas por el usuario son entre centros, no entre bordes:
+455 mm entre columnas y 477 mm entre filas. Sustituyen los 490 × 470 mm iniciales.
+El nombre del JSON se conserva para compatibilidad con las interfaces existentes.
+Los cinco lados negros declarados son de 50 mm.
+
+Se mantiene el 4 a mitad de las columnas (227.5 mm por lado). Los offsets verticales
+233.4/243.6 mm conservan provisionalmente la proporción anterior de 230/240 mm;
+son valores derivados, pendientes de comprobar desde el centro real del marcador 4.
+El quinto marcador continúa fuera del ajuste para comprobar esa geometría.
 
 ## IDs comprobados en la foto
 
@@ -13,10 +19,10 @@ detección con OpenCV dio este orden, que es el que utiliza el perfil:
 
 | Posición en la foto | Rótulo del dibujo | ID leído | X mm | Y mm |
 | --- | --- | --- | --- | --- |
-| Arriba izquierda | 0 | 3 | -245 | 230 |
-| Arriba derecha | 1 | 0 | 245 | 230 |
-| Abajo derecha | 2 | 1 | 245 | -240 |
-| Abajo izquierda | 3 | 2 | -245 | -240 |
+| Arriba izquierda | 0 | 3 | -227.5 | 233.4 |
+| Arriba derecha | 1 | 0 | 227.5 | 233.4 |
+| Abajo derecha | 2 | 1 | 227.5 | -243.6 |
+| Abajo izquierda | 3 | 2 | -227.5 | -243.6 |
 | Centro | 4 | 4 | 0 | 0 |
 
 Las cuatro esquinas se detectaron con los diccionarios 6x6_50/100/250/1000,
@@ -34,6 +40,13 @@ se detectaron automáticamente los cinco IDs 0,1,2,3,4, incluido el central 4.
 No se forzó su aceptación ni se redujo la comprobación del quinto marcador.
 Esto verifica lectura de códigos en esa foto; no calibra la lente ni demuestra
 por sí solo que las dimensiones físicas coincidan exactamente con el perfil.
+
+Las 26 fotos originales de Camo se respaldaron con sus JSON y hashes SHA256. El
+detector del calibrador encuentra el marco completo en 24; las fotos 10 y 25 no
+dan las cinco referencias de forma estable. El ajuste con 455 × 477 mm mejora el
+RMS de 6.558 a 2.915 px, pero todavía no pasa el límite de 2 px. Se conserva la
+serie para repetir el cálculo al comprobar medidas, giros y planitud. No se
+generó una calibración de producción ni se relajaron los umbrales.
 
 Al reemplazar los impresos, conservar cada ID en su posición y orientación,
 lado negro de 50 mm, borde completo, margen blanco y superficie plana. Volver a
@@ -61,7 +74,8 @@ en sentido horario respecto al SVG canónico, visto desde arriba de este tablero
 1. Sincronizar el código y abrir `main_qt.py`.
 2. En **Visión Artificial → Cargar medidas del marco/base/pieza**, elegir
    `src/vision/profiles/tablero_490x470_6x6.json`.
-3. En la computadora identificada por el usuario, **Cámara / video = 1**.
+3. Seleccionar la fuente que muestre Camo: se identificó **1** en la otra computadora;
+   las 26 capturas tomadas en esta computadora registran la fuente **0**.
 4. Usar **Iniciar Cámara** para comprobar los cinco IDs; la vista previa permite
    detectar sin calibración y sin mover el brazo.
 
@@ -110,7 +124,7 @@ existente**. El ajedrez ya no es requisito y los datos de la base no bloquean
 esta calibración. En terminal, el equivalente es:
 
 ```powershell
-python -m src.vision calibrate --pattern aruco --scene src/vision/profiles/tablero_490x470_6x6.json --images src/vision/local/fotos
+python -m src.vision calibrate --pattern aruco --scene src/vision/profiles/tablero_490x470_6x6.json --images src/vision/capturas_calibracion/NOMBRE_DE_LA_SESION
 ```
 
 Guardar 15–25 fotos originales desde la vista previa de Camo, con los cinco IDs visibles.
@@ -124,9 +138,10 @@ poses; el 4 central se reserva como comprobación y no entra en ese ajuste. El m
 descarta fotos repetidas, resoluciones mezcladas y referencias incompletas, y rechaza
 vistas sin suficiente diversidad o errores por encima de los umbrales de calidad.
 
-Las fotos de contexto ya enviadas se usaron para verificar códigos y montaje. Para calibrar
-el flujo real necesitamos las originales de Camo. La calibración de lente requiere esa
-serie de vistas; una sola foto con las medidas del marco no sustituye el ajuste de K/distorsión.
+Las fotos iniciales de contexto se usaron para verificar códigos y montaje. Ya se recibieron
+y respaldaron 26 originales de Camo; su ajuste todavía no pasa la validación indicada arriba.
+La calibración de lente requiere esa serie de vistas; una sola foto con las medidas del
+marco no sustituye el ajuste de K/distorsión.
 La precisión física sigue pendiente de comprobar con distancias reales tras la calibración.
 
 El [tablero de ajedrez](calibracion_ajedrez_9x6_20mm_A4.svg) queda como alternativa opcional:

@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Balterris | Actualizar medidas del tablero a 455x477 mm confirmadas y recalcular calibracion | `src/vision/profiles/tablero_490x470_6x6.json`, `src/vision/profiles/README.md`, `src/vision/README.md` | 2026-11-30 |
 | Gabriel | Ajuste calibracion gripper a 35 abierto y 160 cerrado | `config.py`, `calibracion_brazo.json`, `src/ui/qt/main_window.py`, `tests/test_manual_control.py` | 2026-11-30 |
 | Balterris | Mostrar distancias y coordenadas de vision con medidas parciales y validar fotos de Camo | `src/vision/distance_overlay.py`, `src/vision/aruco_pipeline.py`, `src/vision/tests/test_distance_overlay.py`, `src/vision/README.md` | 2026-11-30 |
 | Gabriel | Calibracion Gripper 160 cerrado 120 abierto y toggle A | `config.py`, `calibracion_brazo.json`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino`, `src/controllers/vision_pick_controller.py`, `src/ui/qt/main_window.py`, `tests/test_manual_control.py` | 2026-11-30 |

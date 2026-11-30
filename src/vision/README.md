@@ -4,7 +4,7 @@ Percepción e integración de recogida para Balterris, Gabriel y Mich.
 La percepción, patrones y calibraciones viven en `src/vision/`; su integración autorizada
 con interfaz, mandos y secuencia está en `src/ui/qt/` y `src/controllers/`.
 La cámara queda fija mirando desde arriba. La plantilla general usa `DICT_4X4_50`;
-el [tablero real de 49×47 cm](profiles/README.md) usa `DICT_6X6_250` y pieza ID 11.
+el [tablero real de 45.5×47.7 cm](profiles/README.md) usa `DICT_6X6_250` y pieza ID 11.
 
 | IDs predeterminados | Función |
 | --- | --- |
@@ -56,7 +56,7 @@ libera los intentos de apertura fallidos y elimina imágenes antiguas al cerrar 
    La cámara permanece apagada al iniciar la aplicación. También se acepta una URL de video
    `http://…`, `https://…` o `rtsp://…` si su método USB publica un stream local.
 3. Cargar el perfil del marco con sus medidas. Se preselecciona el perfil local si existe,
-   o el del tablero real de 49×47 cm. Para las fotos, elegir ancho/alto, mostrar los cinco
+   o el del tablero real de 45.5×47.7 cm. Para las fotos, elegir ancho/alto, mostrar los cinco
    ArUco del marco completos y pulsar **Guardar foto original**
    en cada pose. Guarda PNG del frame recibido en `src/vision/capturas_calibracion/<sesión>/`,
    sin anotaciones ni reducir al tamaño de la ventana, más un JSON por foto con resolución real,
@@ -111,7 +111,7 @@ La vista anotada muestra los bordes del marco con sus longitudes en mm, el orige
 de distancias en el ArUco central de validación (ID 4) y etiquetas de rescate y brazo.
 **cfg** significa **medida configurada**, no una medición independiente de la cámara:
 incluye los lados del marco, la altura declarada de la pieza y la altura de agarre.
-En el perfil real son 490 × 470 mm, 60 mm hasta la cara impresa de la pieza y
+En el perfil real son 455 × 477 mm, 60 mm hasta la cara impresa de la pieza y
 40 mm de altura de agarre. Las fotos originales se siguen guardando sin estas anotaciones.
 
 Con lente calibrada, misma resolución y las cinco referencias validadas, añade:

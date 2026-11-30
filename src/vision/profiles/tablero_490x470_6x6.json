@@ -2,10 +2,10 @@
   "schema": "agv-vision-scene/1",
   "dictionary": "DICT_6X6_250",
   "reference_markers": [
-    {"id": 0, "center_xy_mm": [245.0, 230.0], "length_mm": 50.0, "yaw_deg": -90.0},
-    {"id": 1, "center_xy_mm": [245.0, -240.0], "length_mm": 50.0, "yaw_deg": -90.0},
-    {"id": 2, "center_xy_mm": [-245.0, -240.0], "length_mm": 50.0, "yaw_deg": -90.0},
-    {"id": 3, "center_xy_mm": [-245.0, 230.0], "length_mm": 50.0, "yaw_deg": -90.0},
+    {"id": 0, "center_xy_mm": [227.5, 233.4], "length_mm": 50.0, "yaw_deg": -90.0},
+    {"id": 1, "center_xy_mm": [227.5, -243.6], "length_mm": 50.0, "yaw_deg": -90.0},
+    {"id": 2, "center_xy_mm": [-227.5, -243.6], "length_mm": 50.0, "yaw_deg": -90.0},
+    {"id": 3, "center_xy_mm": [-227.5, 233.4], "length_mm": 50.0, "yaw_deg": -90.0},
     {"id": 4, "center_xy_mm": [0.0, 0.0], "length_mm": 50.0, "yaw_deg": -90.0}
   ],
   "validation_marker_id": 4,
@@ -35,15 +35,17 @@
   "setup_notes": {
     "origin": "Centro del marcador 4; Z=0 en la superficie impresa del marco",
     "axes": "+X hacia la derecha y +Y hacia arriba de la foto anotada, vistos desde arriba; +Z fuera del tablero",
-    "measured_by_user": "Centros exteriores en rectángulo 490x470 mm; 4 a 245 mm de cada columna, 230 mm de la fila superior y 240 mm de la inferior; lados negros 50 mm",
+    "measured_by_user": "Usuario confirmó usar 455x477 mm entre centros exteriores el 2026-11-30, tras contrastar la estimación de las 26 fotos. Lados negros declarados 50 mm",
+    "legacy_filename": "Se conserva tablero_490x470_6x6.json para compatibilidad con las interfaces y scripts existentes; las medidas actuales son 455x477 mm",
+    "center_offsets_status": "X del 4 se mantiene centrado entre columnas (227.5 mm por lado). Para Y se conserva provisionalmente la proporción anterior 230:240: fila superior +233.4 mm e inferior -243.6 mm. Estos offsets se derivaron de las medidas anteriores; no son nuevas mediciones del centro 4",
     "detected_layout": "Arriba izquierda=3, arriba derecha=0, abajo derecha=1, abajo izquierda=2; estos IDs se leyeron en la foto de referencia",
     "dictionary_status": "6x6_250 es compatible con los cuatro códigos exteriores; la foto no distingue entre diccionarios 6x6 que comparten esos códigos",
     "yaw_status": "-90 grados corresponde al cuarto de vuelta observado en los impresos. Es una orientación nominal; comprobar alineación real en el video calibrado",
     "center_marker_status": "En la foto actualizada se detectaron automáticamente los cinco IDs 0,1,2,3,4 con DICT_6X6_250 y refinamiento subpíxel estándar; el central 4 ya tiene detección completa",
-    "camera_status": "Las fotos se usaron para comprobar IDs, disposición y orientación nominal; no se usaron para estimar intrínsecos ni calibrar el video real de Camo",
+    "camera_status": "Se revisaron 26 fotos del video real (1280x720, fuente 0 en esta computadora). Con 455x477 mm el RMS bajó de 6.558 a 2.915 px; todavía supera el límite de 2 px y no se instaló una calibración aprobada",
     "target_marker_status": "En la foto de la pieza se detectó ID 11 con DICT_6X6_250, junto a los cinco marcadores del marco. Se configura ese ID real; el perfil general conserva su ID 5 predeterminado",
     "target_measurements": "Lado negro aproximado 22 mm, confirmado sin margen blanco. Altura de cara impresa 60 mm y altura deseada de punta de garra 40 mm sobre cartulina, informadas por el usuario",
     "grasp_xy_status": "Se supone agarre alineado verticalmente con el centro del marcador: offsets X/Y=0. Si el marcador o el agarre quedan descentrados, medir y corregir esos dos offsets",
-    "pending": "Calibración del video real de Camo; tamaño, altura y offset de montaje del marcador 6 cuando la base del robot esté disponible"
+    "pending": "Validar calibración de Camo; verificar offsets del centro 4, lado negro y giro real de los impresos y planitud del marco; tamaño, altura y offset de montaje del marcador 6 cuando la base esté disponible"
   }
 }

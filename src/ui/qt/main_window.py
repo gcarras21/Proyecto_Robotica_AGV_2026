@@ -9,6 +9,7 @@ import os
 import math
 import time
 from pathlib import Path
+from html import escape
 
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
@@ -27,6 +28,7 @@ from src.ui.qt.widgets.arena_2d_widget import AGVArena2DWidget
 from src.ui.qt.widgets.agv_diagnostics_panel import AGVDiagnosticsPanel
 from src.ui.qt.workers.gamepad_worker import GamepadWorker
 from src.ui.qt.workers.vision_worker import VisionWorker, VISION_DIR
+from src.ui.qt.workers.photo_upload_worker import PhotoUploadWorker
 from src.controllers.vision_pick_controller import VisionPickController, ShoulderFeedback
 
 # Importar motores del proyecto existente (100% reutilizados)
@@ -42,6 +44,7 @@ import serial.tools.list_ports
 from src.vision.camera import parse_camera_source
 from src.vision.calibration import CameraCalibration
 from src.vision.aruco_pipeline import SceneConfig
+from src.vision.photo_archive import new_capture_folder
 from config import *
 
 
@@ -73,6 +76,7 @@ class IndustrialPendantWindow(QMainWindow):
         self.serial_manager = None
         self.camera = None
         self._vision_worker = None
+        self._photo_upload_worker = None
         self._vision_mode = None
         self._vision_pending_scan = False
         self._vision_generation = 0
@@ -832,6 +836,28 @@ class IndustrialPendantWindow(QMainWindow):
         self.btn_vision_photo.setEnabled(False)
         self.btn_vision_photo.clicked.connect(self.save_vision_photo)
         v_layout.addWidget(self.btn_vision_photo)
+
+        photo_form = QFormLayout()
+        photo_row = QHBoxLayout()
+        self.vision_photo_folder = QLineEdit(str(new_capture_folder(VISION_DIR)))
+        self.vision_photo_folder.setReadOnly(True)
+        self.vision_photo_folder.setToolTip('PNG originales y contexto de cada foto. Una carpeta por sesión.')
+        photo_row.addWidget(self.vision_photo_folder)
+        self.btn_vision_photo_folder = QPushButton('…')
+        self.btn_vision_photo_folder.setMaximumWidth(36)
+        self.btn_vision_photo_folder.setToolTip('Seleccionar otra sesión de fotos del proyecto')
+        self.btn_vision_photo_folder.clicked.connect(self.select_vision_photo_folder)
+        photo_row.addWidget(self.btn_vision_photo_folder)
+        photo_form.addRow('Fotos:', photo_row)
+        v_layout.addLayout(photo_form)
+        self.btn_vision_upload = QPushButton('☁ Subir fotos a GitHub')
+        self.btn_vision_upload.setToolTip('Cerrar la cámara y compartir esta carpeta; no sube cambios de código.')
+        self.btn_vision_upload.clicked.connect(self.upload_vision_photos)
+        v_layout.addWidget(self.btn_vision_upload)
+        self.lbl_vision_photo_status = QLabel('Las fotos se guardan en el proyecto.\nAl terminar, cierra la cámara y pulsa «Subir fotos a GitHub».')
+        self.lbl_vision_photo_status.setWordWrap(True)
+        self.lbl_vision_photo_status.setOpenExternalLinks(True)
+        v_layout.addWidget(self.lbl_vision_photo_status)
 
         board_form = QFormLayout()
         self.vision_calibration_pattern = QComboBox()
@@ -1799,7 +1825,8 @@ class IndustrialPendantWindow(QMainWindow):
         self.statusBar().showMessage(text, 8000)
 
     def _refresh_vision_controls(self):
-        busy = self._vision_worker is not None or self._vision_pick.active
+        vision_busy = self._vision_worker is not None or self._vision_pick.active
+        busy = vision_busy or self._photo_upload_worker is not None
         for widget in (self.vision_source, self.vision_width, self.vision_height, self.vision_scene_path,
                        self.vision_calibration_path, self.vision_calibration_pattern,
                        self.vision_pitch, self.vision_clearance, self.vision_lift, self.btn_load_scene,
@@ -1811,20 +1838,23 @@ class IndustrialPendantWindow(QMainWindow):
         self.btn_toggle_cam.setEnabled(not busy or self._vision_mode == 'preview')
         self.btn_toggle_cam.setText('⏹️ Cerrar cámara' if self._vision_mode == 'preview' else '▶️ Iniciar Cámara')
         self.btn_vision_photo.setEnabled(self._vision_mode == 'preview' and self._vision_worker is not None)
-        self.btn_vision_cancel.setEnabled(busy)
+        self.btn_vision_photo_folder.setEnabled(not busy)
+        self.btn_vision_upload.setEnabled(not busy and any(Path(self.vision_photo_folder.text()).glob('*.png')))
+        self.btn_vision_cancel.setEnabled(vision_busy)
 
     def _vision_settings(self):
         return {'camera_source': parse_camera_source(self.vision_source.text()),
                 'width': self.vision_width.value(), 'height': self.vision_height.value(),
                 'scene_path': self.vision_scene_path.text(),
                 'calibration_path': self.vision_calibration_path.text(),
+                'photo_folder': self.vision_photo_folder.text(),
                 'initial_joints': dict(self.servos), 'hardware': self.is_hardware_connected,
                 'pitch_deg': self.vision_pitch.value(), 'clearance_mm': self.vision_clearance.value(),
                 'lift_mm': self.vision_lift.value(),
                 'obstacles': [{'center': list(o['center']), 'radius': o['radius']} for o in self.col.obstacles]}
 
     def _start_vision_task(self, mode, settings=None):
-        if self._closing or self._vision_worker is not None or self._vision_pick.active:
+        if self._closing or self._vision_worker is not None or self._vision_pick.active or self._photo_upload_worker is not None:
             return False
         try:
             settings = self._vision_settings() if settings is None else settings
@@ -1838,7 +1868,7 @@ class IndustrialPendantWindow(QMainWindow):
             worker.status_changed.connect(current(self._vision_report))
             worker.scan_completed.connect(current(self._accept_vision_pick))
             worker.calibration_completed.connect(current(self._accept_camera_calibration))
-            worker.photo_saved.connect(current(lambda path: self._vision_report('Foto original guardada: ' + path)))
+            worker.photo_saved.connect(current(self._vision_photo_saved))
             worker.failed.connect(current(lambda message: self._vision_report('Visión: ' + message)))
             worker.finished.connect(lambda: self._vision_worker_finished(worker))
             self._refresh_vision_controls()
@@ -1883,6 +1913,52 @@ class IndustrialPendantWindow(QMainWindow):
         if self._vision_worker is not None and self._vision_mode == 'preview':
             self._vision_worker.request_photo()
 
+    def _vision_photo_saved(self, path):
+        count = len(list(Path(path).parent.glob('*.png')))
+        description = 'foto original guardada' if count == 1 else 'fotos originales guardadas'
+        self.lbl_vision_photo_status.setText(f'{count} {description}. Cierra la cámara para subirlas a GitHub.')
+        self._vision_report('Foto original guardada: ' + path)
+        self._refresh_vision_controls()
+
+    def select_vision_photo_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, 'Sesión de fotos para revisar o compartir',
+                                                  str(VISION_DIR / 'capturas_calibracion'))
+        if folder:
+            root = (VISION_DIR / 'capturas_calibracion').resolve()
+            if root not in Path(folder).resolve().parents:
+                self._vision_report('Selecciona una sesión dentro de src/vision/capturas_calibracion/.')
+                return
+            self.vision_photo_folder.setText(folder)
+            self.lbl_vision_photo_status.setText('Carpeta seleccionada. Puedes calibrar con sus fotos o subirlas a GitHub.')
+            self._refresh_vision_controls()
+
+    def upload_vision_photos(self):
+        if self._closing or self._vision_worker is not None or self._vision_pick.active or self._photo_upload_worker is not None:
+            self._vision_report('Cierra la cámara y termina la tarea de visión antes de compartir las fotos.')
+            return
+        worker = PhotoUploadWorker(VISION_DIR.parents[1], self.vision_photo_folder.text(), self)
+        self._photo_upload_worker = worker
+        worker.completed.connect(self._accept_photo_upload)
+        worker.failed.connect(lambda message: self.lbl_vision_photo_status.setText(escape(message)))
+        worker.finished.connect(lambda: self._photo_upload_finished(worker))
+        self.lbl_vision_photo_status.setText('Subiendo fotos a GitHub… Las originales se conservan en esta computadora.')
+        self._refresh_vision_controls()
+        worker.start()
+
+    def _accept_photo_upload(self, result):
+        link = f'<br><a href="{escape(result["url"], quote=True)}">Ver fotos en GitHub</a>' if result['url'] else ''
+        description = 'foto compartida' if result['count'] == 1 else 'fotos compartidas'
+        self.lbl_vision_photo_status.setText(f'{result["count"]} {description} en la rama '
+                                           f'{escape(result["branch"])}.{link}')
+
+    def _photo_upload_finished(self, worker):
+        if self._photo_upload_worker is worker:
+            self._photo_upload_worker = None
+            self._refresh_vision_controls()
+        worker.deleteLater()
+        if self._closing:
+            QTimer.singleShot(0, self.close)
+
     def load_vision_scene(self):
         path, _ = QFileDialog.getOpenFileName(self, 'Medidas del marco, base y pieza', str(VISION_DIR), 'Escena JSON (*.json)')
         if path:
@@ -1925,7 +2001,7 @@ class IndustrialPendantWindow(QMainWindow):
                 self._vision_report('Cargar medidas del marco antes de calibrar: ' + str(exc))
                 return
         photos, _ = QFileDialog.getOpenFileNames(self, 'Seleccionar fotos originales del tablero',
-                                               str(VISION_DIR / 'local' / 'fotos'), 'Fotos (*.png *.jpg *.jpeg *.bmp *.tif)')
+                                               self.vision_photo_folder.text(), 'Fotos (*.png *.jpg *.jpeg *.bmp *.tif)')
         if not photos:
             return
         path, _ = QFileDialog.getSaveFileName(self, 'Guardar calibración del teléfono',
@@ -2074,12 +2150,15 @@ class IndustrialPendantWindow(QMainWindow):
     def closeEvent(self, event):
         """Cierre ordenado y seguro de hilos y conexiones."""
         if self._closing:
-            if self._vision_worker is not None and self._vision_worker.isRunning():
+            if ((self._vision_worker is not None and self._vision_worker.isRunning()) or
+                    (self._photo_upload_worker is not None and self._photo_upload_worker.isRunning())):
                 event.ignore()
             else:
                 event.accept()
             return
         self._closing = True
+        if self._photo_upload_worker is not None:
+            self._photo_upload_worker.requestInterruption()
         self.cancel_vision_operation('Cerrando cámara y tareas de visión…', all_tasks=True)
         self._cancel_trajectory()
         was_recording = self.agv_diagnostics.recording
@@ -2097,7 +2176,8 @@ class IndustrialPendantWindow(QMainWindow):
                     self._agv_sender.configure_diagnostics(self.serial_manager, False)
                 self._agv_sender.stop(self.serial_manager)
             self.serial_manager.close()
-        if self._vision_worker is not None and self._vision_worker.isRunning():
+        if ((self._vision_worker is not None and self._vision_worker.isRunning()) or
+                (self._photo_upload_worker is not None and self._photo_upload_worker.isRunning())):
             # Movimiento y conexiones ya cerrados; no destruir un QThread activo.
             event.ignore()
         else:

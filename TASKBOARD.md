@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Balterris | Guardar y compartir fotos originales de calibracion en carpeta de vision | `src/vision/photo_archive.py`, `src/vision/capturas_calibracion/README.md`, `src/ui/qt/workers/vision_worker.py`, `src/ui/qt/workers/photo_upload_worker.py`, `src/ui/qt/main_window.py`, `src/vision/README.md`, `src/vision/tests/test_photo_archive.py`, `tests/test_vision_integration.py` | 2026-11-30 |
 | Gabriel | Ajustar enlace UART2 bidireccional entre ESP32 AGV y Brazo (preguntas y comandos inter-chip) | `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-30 |
 | Gabriel | Ajustar pines del brazo, lazo cerrado AS5600 en base con 1/8 pasos y persistencia de Home en JSON y NVS | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino`, `calibracion_brazo.json`, `src/ui/qt/main_window.py` | 2026-11-30 |
 | Balterris | Calibrar lente con el marco ArUco existente sin imprimir ajedrez | `src/vision/calibration.py`, `src/vision/aruco_calibration.py`, `src/vision/aruco_pipeline.py`, `src/vision/__main__.py`, `src/ui/qt/workers/vision_worker.py`, `src/ui/qt/main_window.py`, `src/vision/README.md`, `src/vision/profiles/README.md`, `src/vision/tests/test_aruco_calibration.py`, `tests/test_vision_integration.py` | 2026-11-30 |

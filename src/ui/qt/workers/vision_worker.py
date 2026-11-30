@@ -13,6 +13,7 @@ from src.vision.aruco_pipeline import ArucoVision, SceneConfig
 from src.vision.calibration import CameraCalibration, calibrate_photos
 from src.vision.aruco_calibration import calibrate_aruco_photos
 from src.vision.camera import Camera
+from src.vision.photo_archive import save_original_photo
 from src.vision.session import VisionSession
 
 
@@ -104,13 +105,10 @@ class VisionWorker(QThread):
                 if self._photo_requested.is_set():
                     raw = camera.read_sample()
                     if raw is not None:
-                        folder = VISION_DIR / 'local' / 'fotos'
-                        folder.mkdir(parents=True, exist_ok=True)
-                        path = folder / f'telefono_{time.time_ns()}.png'
-                        ok, encoded = cv2.imencode('.png', raw.frame)
-                        if not ok:
-                            raise ValueError('No se pudo guardar la foto original')
-                        encoded.tofile(str(path))
+                        folder = s.get('photo_folder', VISION_DIR / 'capturas_calibracion' / 'sin_sesion')
+                        path = save_original_photo(raw.frame, folder, {
+                            'camera_source': s['camera_source'],
+                            'requested_size_px': [width, height], 'scene': scene.data})
                         self._photo_requested.clear()
                         self.photo_saved.emit(str(path))
                 if result.status != last_status and result.status != 'waiting_for_new_frame':

@@ -58,12 +58,18 @@ libera los intentos de apertura fallidos y elimina imágenes antiguas al cerrar 
 3. Cargar el perfil del marco con sus medidas. Se preselecciona el perfil local si existe,
    o el del tablero real de 49×47 cm. Para las fotos, elegir ancho/alto, mostrar los cinco
    ArUco del marco completos y pulsar **Guardar foto original**
-   en cada pose. Guarda PNG del frame recibido en `src/vision/local/fotos/`, sin anotaciones ni
-   reducir al tamaño de la ventana. Esta resolución puede diferir de la foto de la app del teléfono.
+   en cada pose. Guarda PNG del frame recibido en `src/vision/capturas_calibracion/<sesión>/`,
+   sin anotaciones ni reducir al tamaño de la ventana, más un JSON por foto con resolución real,
+   cámara, fecha UTC y medidas de la escena. Esta resolución puede diferir de la foto de la app
+   del teléfono. El campo **Fotos** muestra la carpeta; **…** permite recuperar una sesión anterior.
 4. Cerrar la vista previa. En **Calibrar con**, elegir **Marco ArUco existente**
    y pulsar **Calibrar cámara con fotos**; seleccionar las fotos originales y el JSON de salida.
    La alternativa **Ajedrez (opcional)** habilita filas, columnas y tamaño de cuadro.
-   La calibración se ejecuta en segundo plano. Se pueden compartir esos PNG por el chat.
+   La calibración se ejecuta en segundo plano. Para que el agente revise las fotos desde otra
+   computadora, pulsar **Subir fotos a GitHub**, esperar la confirmación y avisarle. Publica
+   únicamente los PNG y sus JSON en una rama `vision/fotos-calibracion-…`, con un enlace para
+   verlos, sin cambiar `main` ni el código pendiente. Guardarlas no las sube automáticamente.
+   Requiere Git instalado y autenticado; si falla la subida, conserva los originales para reintentar.
 5. **Cargar medidas del marco/base/pieza** y **Cargar calibración de cámara**. La plantilla
    incompleta permite diagnosticar IDs, pero no iniciar movimientos con medidas inventadas.
 6. Ajustar pitch de agarre, altura de aproximación y retirada. Son parámetros de planificación,
@@ -123,7 +129,8 @@ Se pueden usar otros tamaños; registrar sus medidas reales en los parámetros c
 
 ## 2. Fotos para calibrar la cámara
 
-Se pueden compartir las fotos originales por el chat; idealmente en un ZIP para conservarlas.
+Se pueden compartir con **Subir fotos a GitHub** desde la interfaz, usando la carpeta
+[capturas_calibracion](capturas_calibracion/README.md), o por el chat en un ZIP para conservarlas.
 Necesitamos:
 
 1. **15–25 fotos nítidas** del marco con los cinco ArUco 0–4 completos, tomadas desde
@@ -140,10 +147,10 @@ Necesitamos:
    perfil de escena cargado: centros, lados negros y orientación. La pieza y la base no se
    usan para calibrar; pueden estar fuera de la imagen y no deben tapar los cinco del marco.
 
-Con el propio marco, desde terminal:
+Con el propio marco, desde terminal (reemplazar `NOMBRE_DE_LA_SESION` por la carpeta guardada):
 
 ```powershell
-python -m src.vision calibrate --pattern aruco --scene src/vision/profiles/tablero_490x470_6x6.json --images src/vision/local/fotos
+python -m src.vision calibrate --pattern aruco --scene src/vision/profiles/tablero_490x470_6x6.json --images src/vision/capturas_calibracion/NOMBRE_DE_LA_SESION
 ```
 
 El ajuste usa las esquinas de las cuatro referencias exteriores. El marcador central 4 se

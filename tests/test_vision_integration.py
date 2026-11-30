@@ -1,5 +1,6 @@
 """Interfaz/mando/visión/controlador reales; cámara, puertos y motores simulados."""
 from dataclasses import replace
+from pathlib import Path
 import json
 import threading
 import time
@@ -342,6 +343,7 @@ def test_worker_detects_real_aruco_plans_and_closes_camera(tmp_path, monkeypatch
 
 def test_preview_saves_original_pixels_not_annotation_or_scaled_view(tmp_path, monkeypatch, app):
     settings, frame = synthetic_settings(tmp_path)
+    settings['photo_folder'] = tmp_path / 'capturas_calibracion' / 'camo'
     camera = install_fake_camera(monkeypatch, frame)
     monkeypatch.setattr(vision_worker, 'VISION_DIR', tmp_path)
     worker = vision_worker.VisionWorker('preview', settings)
@@ -363,8 +365,76 @@ def test_preview_saves_original_pixels_not_annotation_or_scaled_view(tmp_path, m
     app.processEvents()
     assert not worker.isRunning()
     assert len(photos) == 1
+    assert Path(photos[0]).parent == settings['photo_folder']
+    context = json.loads(Path(photos[0]).with_suffix('.json').read_text(encoding='utf-8'))
+    assert context['camera_source'] == 2 and context['image_size_px'] == [1280, 960]
     np.testing.assert_array_equal(cv2.imdecode(np.fromfile(photos[0], dtype=np.uint8), cv2.IMREAD_COLOR), frame)
     assert camera.instances[0].closes == 1
+
+
+def test_gui_uploads_photos_in_background_without_blocking_manual_control(window, monkeypatch, app, tmp_path):
+    from src.ui.qt import main_window
+    from src.ui.qt.workers import photo_upload_worker
+    from src.vision.photo_archive import new_capture_folder, save_original_photo, publish_photos
+    from src.vision.tests.test_photo_archive import make_repository, git
+    repo, remote = make_repository(tmp_path)
+    folder = new_capture_folder(repo / 'src/vision')
+    save_original_photo(np.zeros((40, 60, 3), np.uint8), folder)
+    monkeypatch.setattr(main_window, 'VISION_DIR', repo / 'src/vision')
+    def slow_publish(*args, **kwargs):
+        time.sleep(.12)
+        return publish_photos(*args, **kwargs)
+    monkeypatch.setattr(photo_upload_worker, 'publish_photos', slow_publish)
+    window.vision_photo_folder.setText(str(folder))
+    window.is_hardware_connected = False
+    window._refresh_vision_controls()
+    assert window.btn_vision_upload.isEnabled()
+    heartbeat = []
+    QTimer.singleShot(20, lambda: heartbeat.append(True))
+    window.btn_vision_upload.click()
+    assert window._photo_upload_worker is not None and not window.btn_vision_upload.isEnabled()
+    window.on_arm_jog_cmd(0, -1.5, 0)
+    assert window.servos['B'] == -1.5 and window.gamepad_worker.inputs_enabled
+    deadline = time.monotonic() + 10
+    try:
+        while window._photo_upload_worker is not None and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.003)
+    finally:
+        if window._photo_upload_worker is not None:
+            window._photo_upload_worker.requestInterruption()
+            window._photo_upload_worker.wait(3000)
+            app.processEvents()
+    assert window._photo_upload_worker is None
+    assert '1 foto compartida' in window.lbl_vision_photo_status.text(), window.lbl_vision_photo_status.text()
+    assert len(git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads').splitlines()) == 2
+    assert git(repo, 'branch', '--show-current') == 'main' and heartbeat
+    window.serial_manager.send_command.assert_not_called()
+
+
+def test_closing_waits_for_photo_upload_thread(window, monkeypatch, app, tmp_path):
+    from src.ui.qt.workers import photo_upload_worker
+    entered = threading.Event()
+    def publish(repo, folder, *, cancel_requested):
+        entered.set()
+        while not cancel_requested():
+            time.sleep(.005)
+        time.sleep(.08)
+        raise ValueError('Subida cancelada')
+    monkeypatch.setattr(photo_upload_worker, 'publish_photos', publish)
+    window.vision_photo_folder.setText(str(tmp_path))
+    window.upload_vision_photos()
+    deadline = time.monotonic() + 3
+    while not entered.is_set() and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(.003)
+    assert entered.is_set()
+    window.close()
+    window.serial_manager.close.assert_called_once()
+    while window._photo_upload_worker is not None and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(.003)
+    assert window._photo_upload_worker is None
 
 
 def test_missing_measurements_never_open_camera_and_failure_releases_device(tmp_path, monkeypatch):

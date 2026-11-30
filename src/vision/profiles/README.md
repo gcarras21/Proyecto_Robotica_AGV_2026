@@ -155,20 +155,29 @@ conserva su ID 6. El usuario informó estas medidas del ID12:
 | Lado negro exterior | 22 mm |
 | Altura de la cara impresa sobre la cartulina | 64 mm |
 | Giro de montaje | 0° aproximado |
-| Desplazamiento X/Y/Z desde el origen del brazo | Pendiente |
+| Desplazamiento X desde el origen del brazo | +90 mm: delante de la base |
+| Desplazamiento Y desde el origen del brazo | 0 mm |
+| Altura del centro del eje del hombro sobre cartulina | Aproximadamente 230 mm |
+| Altura del origen del brazo sobre cartulina | 170 mm, derivada con L1 = 60 mm |
+| Desplazamiento Z desde el origen del brazo | −106 mm, derivado de 64 − 170 |
 
-Se informó además una separación de 90 mm entre marcador y base, descrita como
-«arriba/adelante» y posiblemente en Y. Se conserva el dato en las notas y se
-mantiene `pose_in_arm_base.xyz_mm=null` hasta aclarar eje y signo. En el modelo,
-**frente con B=0 es +X**, +Y es lateral izquierdo y +Z es vertical. El vector
-guardado va **del origen del brazo al marcador**, no en sentido contrario.
+El usuario aclaró que el ID12 está **90 mm delante de la base, en horizontal**.
+En el modelo, **frente con B=0 es +X**, +Y es lateral izquierdo y +Z es vertical.
+Se guarda `pose_in_arm_base.xyz_mm=[90,0,-106]`. El vector guardado va **del origen del brazo al
+marcador**, no en sentido contrario. La descripción inicial «arriba» se refería
+a la dirección en el plano, no a una diferencia de altura de 90 mm.
 
 La altura de marcador (64 mm sobre cartulina) es distinta de su desplazamiento
 Z respecto al origen del brazo. El eje del hombro del modelo está 60 mm sobre
 ese origen: si se mide su altura física `h` desde cartulina, el offset Z del
 marcador será `64 - (h - 60)` mm. Esta relación usa el L1 actual del modelo.
-También está pendiente confirmar el montaje fijo y horizontal del impreso.
-La interfaz puede indicar **detectada · medidas pendientes** mientras falten esos datos.
+El usuario informó `h ≈ 230 mm`, por lo que el origen queda a 170 mm sobre
+cartulina y el marcador 106 mm por debajo de él. Se registró como dato aproximado:
+esa derivación es consistente con el modelo y aún requiere comprobación física.
+El usuario confirmó que el impreso queda fijo al soporte y horizontal, sin girar
+con B. Los campos del montaje quedan completos en la interfaz; la calibración de
+lente y la precisión física permanecen pendientes. Completar estos campos no
+aprueba la calibración de cámara ni elimina las comprobaciones de captura.
 
 ## Calibrar la lente sin imprimir otro patrón
 

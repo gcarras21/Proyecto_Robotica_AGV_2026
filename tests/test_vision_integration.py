@@ -315,7 +315,9 @@ def test_vision_panel_remembers_local_preferences_with_camera_off(window):
         assert float(fields['length_mm'].text()) == 22
         assert float(fields['height_mm'].text()) == 64
         assert float(fields['yaw_deg'].text()) == 0
-        assert all(fields[name].text() == '' for name in ('x_mm', 'y_mm', 'z_mm'))
+        assert float(fields['x_mm'].text()) == 90
+        assert float(fields['y_mm'].text()) == 0
+        assert float(fields['z_mm'].text()) == -106
     finally:
         other.close()
     window.serial_manager.send_command.assert_not_called()
@@ -340,12 +342,12 @@ def test_detection_cards_distinguish_visible_ids_from_metric_validation(window, 
     monkeypatch.setattr(vision_worker.VisionWorker, 'start', lambda self: None)
     window.toggle_camera()
     worker = window._vision_worker
-    worker.detection_changed.emit({'ids': [0, 1, 2, 3, 4, 11], 'status': 'camera_calibration_required',
+    worker.detection_changed.emit({'ids': [0, 1, 2, 3, 4, 11, 12], 'status': 'camera_calibration_required',
                                    'metric_ready': False})
     labels = window._vision_panel.status_labels
     assert '5/5' in labels['reference'].text() and 'validación pendiente' in labels['reference'].text()
     assert 'ID 11' in labels['target'].text() and 'detectado' in labels['target'].text()
-    assert 'medidas pendientes' in labels['base'].text()
+    assert 'Base ID 12: detectada' == labels['base'].text()
     worker.image_ready.emit(QImage(1280, 720, QImage.Format.Format_RGB888))
     assert 'Video recibido: 1280 × 720' == window._vision_panel.lbl_resolution.text()
     assert 'recibiendo' in labels['camera'].text()

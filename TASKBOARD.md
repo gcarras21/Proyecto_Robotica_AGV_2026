@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Balterris | Publicar solo el plan de correccion por peso; implementacion pendiente | `PLAN_CORRECCION_PESO.md` | 2026-11-30 |
 | David | Verificar sincronización de GitHub al aclarar la instalación de dependencias | `README.md` | 2026-11-29 |
 | Gabriel | Modo Terracota Tech UI | `src/ui/qt/styles/tokyo_night.py`, `src/ui/qt/main_window.py`, `src/ui/qt/widgets/gl_viewport.py`, `src/ui/qt/widgets/arena_2d_widget.py`, `main_qt.py` | 2026-11-29 |
 | Balterris | Diagnostico pasivo en pista de mando, orden recibida, PWM y encoders sin nuevos bloqueos | `.gitignore`, `CONTROL_MANUAL.md`, `DIAGNOSTICO_AGV.md`, `src/hardware/agv_link.py`, `src/hardware/serial_manager.py`, `src/diagnostics/__init__.py`, `src/diagnostics/agv_diagnostics.py`, `src/ui/qt/main_window.py`, `src/ui/qt/widgets/agv_diagnostics_panel.py`, `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino`, `codigos esp32 temporales/AGV_ESPNow/agv_diagnostics.h`, `tests/test_agv_diagnostics.py`, `tests/test_agv_firmware.py`, `tests/test_serial_telemetry.py`, `tests/firmware/test_agv_diagnostics.cpp`, `tests/test_manual_control.py` | 2026-11-29 |

@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Balterris | Organizar interfaz de vision con perfil fijo, preferencias locales y formulario de base | `src/ui/qt/main_window.py`, `src/ui/qt/widgets/vision_panel.py`, `src/ui/qt/workers/vision_worker.py`, `src/vision/ui_settings.py`, `src/vision/profiles/tablero_490x470_6x6.json`, `src/vision/tests/test_ui_settings.py`, `tests/test_vision_integration.py`, `tests/test_manual_control.py`, `src/vision/README.md` | 2026-11-30 |
 | Balterris | Incorporar giros individuales estimados de ArUco y verificar calibracion con fotos reservadas | `src/vision/profiles/tablero_490x470_6x6.json`, `src/vision/profiles/README.md` | 2026-11-30 |
 | Gabriel | Control continuo de garra con L1 y R1 | `src/ui/qt/workers/gamepad_worker.py`, `src/ui/qt/main_window.py`, `tests/test_manual_control.py` | 2026-11-30 |
 | Balterris | Actualizar medidas del tablero a 455x477 mm confirmadas y recalcular calibracion | `src/vision/profiles/tablero_490x470_6x6.json`, `src/vision/profiles/README.md`, `src/vision/README.md` | 2026-11-30 |

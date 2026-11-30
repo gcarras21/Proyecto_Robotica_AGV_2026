@@ -41,6 +41,7 @@ class VisionWorker(QThread):
     scan_completed = pyqtSignal(object)
     calibration_completed = pyqtSignal(object)
     photo_saved = pyqtSignal(str)
+    detection_changed = pyqtSignal(object)
     failed = pyqtSignal(str)
 
     def __init__(self, mode, settings, parent=None):
@@ -102,6 +103,13 @@ class VisionWorker(QThread):
             last_status = None
             while not self.isInterruptionRequested():
                 result = session.sample()
+                if result.observation is not None:
+                    observation = result.observation
+                    self.detection_changed.emit({'ids': observation.marker_ids, 'status': observation.status,
+                        'metric_ready': observation.metric_ready, 'reference_rms_px': observation.reference_rms_px,
+                        'validation_rms_px': observation.validation_rms_px})
+                elif result.status != last_status and result.status != 'waiting_for_new_frame':
+                    self.detection_changed.emit({'ids': [], 'status': result.status, 'metric_ready': False})
                 if self._photo_requested.is_set():
                     raw = camera.read_sample()
                     if raw is not None:

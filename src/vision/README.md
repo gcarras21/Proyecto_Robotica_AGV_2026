@@ -47,6 +47,29 @@ libera los intentos de apertura fallidos y elimina imágenes antiguas al cerrar 
 
 ## Uso desde la interfaz naranja y teléfono por USB
 
+La vista principal contiene cámara, botones de operación, estado del marco/pieza/base
+y resumen del perfil. **Configuración avanzada** despliega resolución, archivos,
+parámetros de recogida, montaje de base y gestión de fotos/calibración. Los campos
+de ajedrez aparecen solo al seleccionar ese método opcional.
+
+La configuración de cámara, resolución, archivos y parámetros de recogida se guarda
+al cerrar, o con **Guardar configuración de esta computadora**, en
+`src/vision/local/ui_settings.json` (local, ignorado por Git). Cada computadora
+conserva su índice de cámara; abrir la interfaz nunca enciende la cámara automáticamente.
+Se muestra tanto la resolución solicitada como la que llega realmente al visor.
+
+En **Configuración avanzada → Montaje de base · ID 6**, introducir el lado negro,
+altura sobre el tablero y X/Y/Z/giro respecto al origen físico del brazo. El marcador
+debe permanecer en un soporte fijo respecto al montaje, aunque gire B. Los campos
+vacíos significan pendientes; un cero solo se guarda cuando se escribe explícitamente.
+**Guardar medidas de base en perfil local** conserva el marco y la pieza, guarda
+`src/vision/local/scene.json` y selecciona esa copia. Permite guardar medidas parciales
+y mantiene pendientes las restantes. El perfil compartido en Git no se sobrescribe.
+
+Las tarjetas distinguen IDs detectados de geometría validada. La lente actual aparece
+como **provisional · RMS 2.53 px**, y la base permanece pendiente hasta medirla.
+Estos cambios de presentación no modifican las asignaciones de los mandos ni la recogida.
+
 1. Conectar el teléfono por USB con el mismo método/programa que exponía el video en la práctica.
    Tener el cable conectado no garantiza que aparezca una webcam: Windows debe recibir el video
    mediante el modo webcam o el puente que utilicen. Visual Studio/VS Code ejecuta el código;
@@ -56,7 +79,8 @@ libera los intentos de apertura fallidos y elimina imágenes antiguas al cerrar 
    La cámara permanece apagada al iniciar la aplicación. También se acepta una URL de video
    `http://…`, `https://…` o `rtsp://…` si su método USB publica un stream local.
 3. Cargar el perfil del marco con sus medidas. Se preselecciona el perfil local si existe,
-   o el del tablero real de 45.5×47.7 cm. Para las fotos, elegir ancho/alto, mostrar los cinco
+   o el del tablero real de 45.5×47.7 cm. Abrir **Configuración avanzada** para tomar fotos:
+   elegir ancho/alto, mostrar los cinco
    ArUco del marco completos y pulsar **Guardar foto original**
    en cada pose. Guarda PNG del frame recibido en `src/vision/capturas_calibracion/<sesión>/`,
    sin anotaciones ni reducir al tamaño de la ventana, más un JSON por foto con resolución real,

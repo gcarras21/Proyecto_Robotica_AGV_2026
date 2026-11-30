@@ -45,7 +45,8 @@ def app():
 
 
 @pytest.fixture
-def window(app, monkeypatch):
+def window(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(main_window, 'VISION_SETTINGS_PATH', tmp_path / 'ui_settings.json')
     monkeypatch.setattr(main_window, 'GLRobotViewport', ViewportStub)
     monkeypatch.setattr(gamepad_worker.GamepadWorker, 'start', lambda self: None)
     monkeypatch.setattr(gamepad_worker.GamepadWorker, 'stop', lambda self: None)

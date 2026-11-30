@@ -296,6 +296,61 @@ def test_gui_calibrates_existing_aruco_board_in_worker_without_robot(window, mon
     assert window.vision_columns.isEnabled()  # La alternativa de ajedrez conserva su flujo.
 
 
+def test_vision_panel_remembers_local_preferences_with_camera_off(window):
+    window.vision_source.setText('1')
+    window.vision_pitch.setValue(-60)
+    window.vision_lift.setValue(80)
+    window._save_vision_preferences(report=True)
+    other = window.__class__()
+    try:
+        assert other.vision_source.text() == '1'
+        assert other.vision_pitch.value() == -60 and other.vision_lift.value() == 80
+        assert other._vision_worker is None
+        assert 'apagada' in other._vision_panel.status_labels['camera'].text()
+        assert other._vision_panel.advanced_body.isHidden()
+        assert other._vision_panel.chessboard_group.isHidden()
+        assert '455' in other._vision_panel.profile_summary.text()
+        assert '2.53' in other._vision_panel.status_labels['calibration'].text()
+        assert all(field.text() == '' for field in other._vision_panel.base_fields.values())
+    finally:
+        other.close()
+    window.serial_manager.send_command.assert_not_called()
+
+
+def test_base_form_saves_local_scene_and_never_changes_the_shared_profile(window):
+    source = Path(window.vision_scene_path.text())
+    original = source.read_bytes()
+    values = {'length_mm': '25.4', 'height_mm': '80', 'x_mm': '0', 'y_mm': '-12', 'z_mm': '30', 'yaw_deg': '15'}
+    for key, value in values.items():
+        window._vision_panel.base_fields[key].setText(value)
+    window.btn_save_vision_base.click()
+    saved = Path(window.vision_scene_path.text())
+    assert saved == window._vision_panel.settings_path.parent / 'scene.json'
+    scene = SceneConfig.load(saved)
+    assert scene.base['length_mm'] == 25.4 and scene.base['pose_in_arm_base']['xyz_mm'] == [0, -12, 30]
+    assert not scene.missing_geometry() and source.read_bytes() == original
+    window.serial_manager.send_command.assert_not_called()
+
+
+def test_detection_cards_distinguish_visible_ids_from_metric_validation(window, monkeypatch):
+    monkeypatch.setattr(vision_worker.VisionWorker, 'start', lambda self: None)
+    window.toggle_camera()
+    worker = window._vision_worker
+    worker.detection_changed.emit({'ids': [0, 1, 2, 3, 4, 11], 'status': 'camera_calibration_required',
+                                   'metric_ready': False})
+    labels = window._vision_panel.status_labels
+    assert '5/5' in labels['reference'].text() and 'validación pendiente' in labels['reference'].text()
+    assert 'ID 11' in labels['target'].text() and 'detectado' in labels['target'].text()
+    assert 'medidas pendientes' in labels['base'].text()
+    worker.image_ready.emit(QImage(1280, 720, QImage.Format.Format_RGB888))
+    assert 'Video recibido: 1280 × 720' == window._vision_panel.lbl_resolution.text()
+    assert 'recibiendo' in labels['camera'].text()
+    window.cancel_vision_operation(all_tasks=True)
+    worker.finished.emit()
+    assert 'apagada' in labels['camera'].text() and 'esperando' in labels['reference'].text()
+    window.serial_manager.send_command.assert_not_called()
+
+
 def synthetic_settings(tmp_path):
     data, calibration, corners, _ = synthetic_scene(distortion=False)
     scene_path, calibration_path = tmp_path / 'scene.json', tmp_path / 'camera.json'

@@ -27,6 +27,7 @@ from src.ui.qt.widgets.gl_viewport import GLRobotViewport
 from src.ui.qt.widgets.arena_2d_widget import AGVArena2DWidget
 from src.ui.qt.widgets.agv_diagnostics_panel import AGVDiagnosticsPanel
 from src.ui.qt.widgets.arm_diagnostics_panel import ArmDiagnosticsPanel
+from src.ui.qt.widgets.vision_panel import VisionPanel, CONTROL_NAMES as VISION_CONTROL_NAMES
 from src.ui.qt.workers.gamepad_worker import GamepadWorker
 from src.ui.qt.workers.vision_worker import VisionWorker, VISION_DIR
 from src.ui.qt.workers.photo_upload_worker import PhotoUploadWorker
@@ -46,8 +47,10 @@ import serial.tools.list_ports
 from src.vision.camera import parse_camera_source
 from src.vision.calibration import CameraCalibration
 from src.vision.aruco_pipeline import SceneConfig
-from src.vision.photo_archive import new_capture_folder
+from src.vision.ui_settings import save_base_measurements
 from config import *
+
+VISION_SETTINGS_PATH = VISION_DIR / 'local' / 'ui_settings.json'
 
 
 class IndustrialPendantWindow(QMainWindow):
@@ -847,137 +850,31 @@ class IndustrialPendantWindow(QMainWindow):
         layout = QHBoxLayout(tab)
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(10)
-
-        # Visor de Cámara con relación de aspecto 16:9
-        self.lbl_cam_view = QLabel("TELÉFONO / CÁMARA APAGADA\nConecta por USB y selecciona su cámara en Windows.")
+        self.lbl_cam_view = QLabel("TELÉFONO / CÁMARA APAGADA\nAbre la cámara para ver el marco y las distancias.")
         self.lbl_cam_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_cam_view.setStyleSheet("background-color: #F5EBE1; border: 1px dashed #D9C9BC; border-radius: 8px; font-size: 13px; color: #8E7569;")
         self.lbl_cam_view.setMinimumSize(640, 360)
         layout.addWidget(self.lbl_cam_view, stretch=3)
-
-        # Panel de Controles de Visión
-        v_panel = QFrame()
-        v_panel.setObjectName("card_frame")
-        v_layout = QVBoxLayout(v_panel)
-        v_layout.setContentsMargins(10, 10, 10, 10)
-        v_layout.setSpacing(8)
-
-        lbl_v_title = QLabel("VISIÓN · TELÉFONO POR USB")
-        lbl_v_title.setStyleSheet("font-size: 12px; font-weight: bold; color: #C75F41;")
-        v_layout.addWidget(lbl_v_title)
-
-        form = QFormLayout()
-        self.vision_source = QLineEdit('0')
-        self.vision_source.setPlaceholderText('Índice de Windows: 0, 1, 2… o URL de video')
-        form.addRow('Cámara / video:', self.vision_source)
-        self.vision_width = QSpinBox(); self.vision_width.setRange(160, 8192); self.vision_width.setValue(1280)
-        self.vision_height = QSpinBox(); self.vision_height.setRange(120, 8192); self.vision_height.setValue(720)
-        form.addRow('Ancho solicitado:', self.vision_width)
-        form.addRow('Alto solicitado:', self.vision_height)
-        local_scene = VISION_DIR / 'local' / 'scene.json'
-        known_scene = VISION_DIR / 'profiles' / 'tablero_490x470_6x6.json'
-        default_scene = local_scene if local_scene.is_file() else (known_scene if known_scene.is_file() else VISION_DIR / 'scene_template.json')
-        self.vision_scene_path = QLineEdit(str(default_scene))
-        self.vision_calibration_path = QLineEdit(str(VISION_DIR / 'local' / 'camera.json'))
-        form.addRow('Escena (medidas):', self.vision_scene_path)
-        form.addRow('Calibración lente:', self.vision_calibration_path)
-        v_layout.addLayout(form)
-        self.btn_load_scene = QPushButton('📂 Cargar medidas del marco/base/pieza')
+        panel = VisionPanel(VISION_DIR, VISION_SETTINGS_PATH)
+        self._vision_panel = panel
+        for name in VISION_CONTROL_NAMES:
+            setattr(self, name, getattr(panel, name))
         self.btn_load_scene.clicked.connect(self.load_vision_scene)
-        v_layout.addWidget(self.btn_load_scene)
-        self.btn_load_camera_calibration = QPushButton('📂 Cargar calibración de cámara')
         self.btn_load_camera_calibration.clicked.connect(self.load_camera_calibration)
-        v_layout.addWidget(self.btn_load_camera_calibration)
-
-        self.btn_toggle_cam = QPushButton("▶️ Iniciar Cámara")
-        self.btn_toggle_cam.setObjectName("btn_success")
         self.btn_toggle_cam.clicked.connect(self.toggle_camera)
-        v_layout.addWidget(self.btn_toggle_cam)
-
-        self.btn_vision_photo = QPushButton('📷 Guardar foto original para calibrar')
-        self.btn_vision_photo.setEnabled(False)
         self.btn_vision_photo.clicked.connect(self.save_vision_photo)
-        v_layout.addWidget(self.btn_vision_photo)
-
-        photo_form = QFormLayout()
-        photo_row = QHBoxLayout()
-        self.vision_photo_folder = QLineEdit(str(new_capture_folder(VISION_DIR)))
-        self.vision_photo_folder.setReadOnly(True)
-        self.vision_photo_folder.setToolTip('PNG originales y contexto de cada foto. Una carpeta por sesión.')
-        photo_row.addWidget(self.vision_photo_folder)
-        self.btn_vision_photo_folder = QPushButton('…')
-        self.btn_vision_photo_folder.setMaximumWidth(36)
-        self.btn_vision_photo_folder.setToolTip('Seleccionar otra sesión de fotos del proyecto')
         self.btn_vision_photo_folder.clicked.connect(self.select_vision_photo_folder)
-        photo_row.addWidget(self.btn_vision_photo_folder)
-        photo_form.addRow('Fotos:', photo_row)
-        v_layout.addLayout(photo_form)
-        self.btn_vision_upload = QPushButton('☁ Subir fotos a GitHub')
-        self.btn_vision_upload.setToolTip('Cerrar la cámara y compartir esta carpeta; no sube cambios de código.')
         self.btn_vision_upload.clicked.connect(self.upload_vision_photos)
-        v_layout.addWidget(self.btn_vision_upload)
-        self.lbl_vision_photo_status = QLabel('Las fotos se guardan en el proyecto.\nAl terminar, cierra la cámara y pulsa «Subir fotos a GitHub».')
-        self.lbl_vision_photo_status.setWordWrap(True)
-        self.lbl_vision_photo_status.setOpenExternalLinks(True)
-        v_layout.addWidget(self.lbl_vision_photo_status)
-
-        board_form = QFormLayout()
-        self.vision_calibration_pattern = QComboBox()
-        self.vision_calibration_pattern.addItem('Marco ArUco existente', 'aruco')
-        self.vision_calibration_pattern.addItem('Ajedrez (opcional)', 'chessboard')
-        self.vision_calibration_pattern.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.vision_calibration_pattern.setMinimumContentsLength(12)
-        self.vision_calibration_pattern.setToolTip('Usar el marco ArUco medido sin imprimir otro patrón; el ajedrez es opcional.')
-        board_form.addRow('Calibrar con:', self.vision_calibration_pattern)
-        self.vision_columns = QSpinBox(); self.vision_columns.setRange(3, 30); self.vision_columns.setValue(9)
-        self.vision_rows = QSpinBox(); self.vision_rows.setRange(3, 30); self.vision_rows.setValue(6)
-        self.vision_square_mm = QDoubleSpinBox(); self.vision_square_mm.setRange(1, 200); self.vision_square_mm.setValue(20)
-        self.vision_square_mm.setSuffix(' mm')
-        board_form.addRow('Esquinas por fila:', self.vision_columns)
-        board_form.addRow('Esquinas por columna:', self.vision_rows)
-        board_form.addRow('Lado real del cuadro:', self.vision_square_mm)
-        v_layout.addLayout(board_form)
-
-        self.btn_vision_calib = QPushButton('🎯 Calibrar cámara con fotos')
         self.btn_vision_calib.clicked.connect(self.start_vision_calibration)
-        v_layout.addWidget(self.btn_vision_calib)
-
-        pick_form = QFormLayout()
-        self.vision_pitch = QDoubleSpinBox(); self.vision_pitch.setRange(-180, 90); self.vision_pitch.setValue(-45)
-        self.vision_pitch.setSuffix('°')
-        self.vision_clearance = QDoubleSpinBox(); self.vision_clearance.setRange(1, 200); self.vision_clearance.setValue(40)
-        self.vision_clearance.setSuffix(' mm')
-        self.vision_lift = QDoubleSpinBox(); self.vision_lift.setRange(1, 200); self.vision_lift.setValue(60)
-        self.vision_lift.setSuffix(' mm')
-        pick_form.addRow('Pitch de agarre:', self.vision_pitch)
-        pick_form.addRow('Aproximación arriba:', self.vision_clearance)
-        pick_form.addRow('Retirada arriba:', self.vision_lift)
-        v_layout.addLayout(pick_form)
-
-        self.btn_vision_pick = QPushButton('🤖 Capturar y recoger · A del carrito')
-        self.btn_vision_pick.setObjectName('btn_primary')
         self.btn_vision_pick.clicked.connect(self.execute_autonomous_pick)
-        v_layout.addWidget(self.btn_vision_pick)
-        self.btn_vision_cancel = QPushButton('Cancelar secuencia / cerrar cámara')
-        self.btn_vision_cancel.setEnabled(False)
         self.btn_vision_cancel.clicked.connect(lambda: self.cancel_vision_operation('Cancelado por el operador', all_tasks=True))
-        v_layout.addWidget(self.btn_vision_cancel)
-
-        # Card de estado de detección
-        card_detect = QFrame()
-        card_detect.setStyleSheet("background-color: #FFFDFB; border: 1px solid #EBDCD0; border-radius: 6px; padding: 6px;")
-        l_det = QVBoxLayout(card_detect)
-        l_det.addWidget(QLabel("Detección de Objetivos:"))
-        self.lbl_detect_status = QLabel('Cámara apagada. Usar el perfil del marco, pieza y base.\nRoll de muñeca: conserva el ajuste actual.')
-        self.lbl_detect_status.setWordWrap(True)
-        self.lbl_detect_status.setStyleSheet("color: #8E7569; font-size: 11px;")
-        l_det.addWidget(self.lbl_detect_status)
-        v_layout.addWidget(card_detect)
-
-        v_layout.addStretch()
+        self.btn_save_vision_settings.clicked.connect(lambda: self._save_vision_preferences(report=True))
+        self.btn_save_vision_base.clicked.connect(self.save_vision_base_measurements)
+        self.vision_scene_path.editingFinished.connect(panel.refresh_profile)
+        self.vision_calibration_path.editingFinished.connect(panel.refresh_calibration)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setWidget(v_panel)
+        scroll.setWidget(panel)
         scroll.setMinimumWidth(310)
         layout.addWidget(scroll, stretch=1)
         self.vision_calibration_pattern.currentIndexChanged.connect(self._refresh_vision_controls)
@@ -2045,7 +1942,9 @@ class IndustrialPendantWindow(QMainWindow):
     def update_camera_frame(self, image):
         if image.isNull():
             self.lbl_cam_view.setText('Sin imagen reciente de la cámara')
+            self._vision_panel.reset_detections()
             return
+        self._vision_panel.show_resolution(image.width(), image.height())
         self.lbl_cam_view.setPixmap(QPixmap.fromImage(image).scaled(
             self.lbl_cam_view.size(), Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation))
@@ -2061,8 +1960,11 @@ class IndustrialPendantWindow(QMainWindow):
         for widget in (self.vision_source, self.vision_width, self.vision_height, self.vision_scene_path,
                        self.vision_calibration_path, self.vision_calibration_pattern,
                        self.vision_pitch, self.vision_clearance, self.vision_lift, self.btn_load_scene,
-                       self.btn_load_camera_calibration, self.btn_vision_calib, self.btn_vision_pick):
+                       self.btn_load_camera_calibration, self.btn_vision_calib, self.btn_vision_pick,
+                       self.btn_save_vision_settings, self.btn_save_vision_base):
             widget.setEnabled(not busy)
+        for field in self._vision_panel.base_fields.values():
+            field.setEnabled(not busy)
         chessboard = self.vision_calibration_pattern.currentData() == 'chessboard'
         for widget in (self.vision_columns, self.vision_rows, self.vision_square_mm):
             widget.setEnabled(not busy and chessboard)
@@ -2072,6 +1974,7 @@ class IndustrialPendantWindow(QMainWindow):
         self.btn_vision_photo_folder.setEnabled(not busy)
         self.btn_vision_upload.setEnabled(not busy and any(Path(self.vision_photo_folder.text()).glob('*.png')))
         self.btn_vision_cancel.setEnabled(vision_busy)
+        self._vision_panel.show_camera_state(self._vision_worker is not None and self._vision_mode in ('preview', 'scan'))
 
     def _vision_settings(self):
         return {'camera_source': parse_camera_source(self.vision_source.text()),
@@ -2096,6 +1999,7 @@ class IndustrialPendantWindow(QMainWindow):
             def current(callback):
                 return lambda value: callback(value) if token == self._vision_generation and not self._closing else None
             worker.image_ready.connect(current(self.update_camera_frame))
+            worker.detection_changed.connect(current(self._vision_panel.show_detection))
             worker.status_changed.connect(current(self._vision_report))
             worker.scan_completed.connect(current(self._accept_vision_pick))
             worker.calibration_completed.connect(current(self._accept_camera_calibration))
@@ -2196,6 +2100,7 @@ class IndustrialPendantWindow(QMainWindow):
             try:
                 scene = SceneConfig.load(path)
                 self.vision_scene_path.setText(path)
+                self._vision_panel.refresh_profile()
                 missing = scene.missing_geometry()
                 self._vision_report('Escena cargada. ' + ('Falta: ' + '; '.join(missing) if missing else 'Medidas completas.'))
             except Exception as exc:
@@ -2214,8 +2119,34 @@ class IndustrialPendantWindow(QMainWindow):
     def _accept_camera_calibration(self, calibration):
         self.vision_width.setValue(calibration.image_size[0])
         self.vision_height.setValue(calibration.image_size[1])
+        self._vision_panel.refresh_calibration()
         self._vision_report(f'Calibración cargada: {calibration.image_size[0]}×{calibration.image_size[1]}. '
                             'Usar la misma cámara, enfoque y orientación del video.')
+
+    def _save_vision_preferences(self, report=False):
+        try:
+            self._vision_panel.save_local_preferences()
+            if report:
+                self._vision_report('Configuración de visión guardada en esta computadora.')
+        except Exception as exc:
+            if report:
+                self._vision_report('No se pudo guardar la configuración: ' + str(exc))
+
+    def save_vision_base_measurements(self):
+        if self._vision_worker is not None or self._vision_pick.active or self._photo_upload_worker is not None:
+            self._vision_report('Cierra la cámara y termina la tarea antes de guardar las medidas.')
+            return
+        try:
+            destination = self._vision_panel.settings_path.parent / 'scene.json'
+            fields = {key: field.text() for key, field in self._vision_panel.base_fields.items()}
+            scene = save_base_measurements(self.vision_scene_path.text(), destination, fields)
+            self.vision_scene_path.setText(str(destination))
+            self._vision_panel.refresh_profile()
+            self._save_vision_preferences()
+            missing = scene.missing_geometry()
+            self._vision_report('Perfil local guardado. ' + ('Pendiente: ' + '; '.join(missing) if missing else 'Medidas de montaje completas.'))
+        except Exception as exc:
+            self._vision_report('No se guardaron las medidas: ' + str(exc))
 
     def start_vision_calibration(self):
         if self._vision_worker is not None or self._vision_pick.active:
@@ -2387,6 +2318,7 @@ class IndustrialPendantWindow(QMainWindow):
             else:
                 event.accept()
             return
+        self._save_vision_preferences()
         self._closing = True
         if self._photo_upload_worker is not None:
             self._photo_upload_worker.requestInterruption()

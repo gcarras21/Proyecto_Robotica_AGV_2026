@@ -430,6 +430,33 @@ void processAgvOrBridgeLine(String &cmd) {
     return;
   }
 
+  // Prueba directa de ruedas para diagnóstico en banco (0=FL, 1=FR, 2=RL, 3=RR o ALL):
+  // Ejemplo: "AGV:W:0,120" mueve solo FL adelante; "AGV:W:ALL,120" mueve las 4
+  if (cmd.startsWith("AGV:W:")) {
+    String args = cmd.substring(6);
+    int comma = args.indexOf(',');
+    if (comma > 0) {
+      String target = args.substring(0, comma);
+      int val = args.substring(comma + 1).toInt();
+      val = constrain(val, -255, 255);
+      brakeAllWheels();
+      if (target == "ALL") {
+        for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
+          setWheelSigned(i, val);
+        }
+        sendToMaster("OK:AGV:WHEEL_TEST:ALL=" + String(val));
+      } else {
+        int idx = target.toInt();
+        if (idx >= 0 && idx < NUM_WHEELS) {
+          setWheelSigned(idx, val);
+          sendToMaster("OK:AGV:WHEEL_TEST:" + String(idx) + "=" + String(val));
+        }
+      }
+      lastDriveCmdMillis = millis();
+    }
+    return;
+  }
+
   // 3. Cualquier otro comando (B/H/C/P/Y/G, SET_HOME, STEP_EN, INV_DIR, ENC, PING) -> UART2 Brazo
   Serial2.println(cmd);
 }

@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Diagnóstico individual de ruedas y verificación de tracción | `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino` | 2026-11-29 |
 | Gabriel | Ajuste controles mando estilo carreras y polaridad ruedas Mecanum | `src/ui/qt/workers/gamepad_worker.py`, `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino` | 2026-11-29 |
 | Gabriel | Implementar AGV_ESPNow 4 ruedas Mecanum con puente UART2 RX/TX hacia Brazo y control omnidireccional | `codigos esp32 temporales/AGV_ESPNow/espnow_protocol.h`, `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino`, `codigos esp32 temporales/Maestro_ESPNow/Maestro_ESPNow.ino`, `src/rover/differential_drive.py`, `src/ui/qt/workers/gamepad_worker.py`, `src/ui/qt/widgets/arena_2d_widget.py`, `src/ui/qt/main_window.py`, `tests/run_tests.py`, `tests/test_manual_control.py` | 2026-11-29 |
 | Gabriel | Implementar comunicacion ESP-NOW bidireccional entre Maestro_ESPNow y Pruebas_Brazo | `codigos esp32 temporales/Maestro_ESPNow/espnow_protocol.h`, `codigos esp32 temporales/Maestro_ESPNow/Maestro_ESPNow.ino`, `codigos esp32 temporales/Pruebas_Brazo/espnow_protocol.h`, `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-29 |

@@ -18,6 +18,7 @@
 #include <Arduino.h>
 #include <math.h>
 #include "espnow_protocol.h"
+#include "mecanum_control.h"
 
 // ==============================================================================
 // CONFIGURACIÓN DE TRANSPORTE ESP-NOW Y UART2 (RX=16, TX=17)
@@ -78,6 +79,7 @@ const float KP_SYNC           = 1.6f;   // Ganancia heredada de prueba de sincro
 const unsigned long CONTROL_PERIOD_MS   = 80;
 const unsigned long TELEMETRY_PERIOD_MS = 150;
 const unsigned long COMMAND_TIMEOUT_MS  = 380; // Deadman: frena si pierde enlace en movimiento
+const unsigned long WHEEL_TEST_TIMEOUT_MS = 750; // Pulso de banco, nunca indefinido
 
 // ==============================================================================
 // ESTRUCTURAS DE CONTROL DE RUEDAS
@@ -111,6 +113,7 @@ float targetPct[NUM_WHEELS]  = {0, 0, 0, 0}; // -100..100 por rueda
 int   trimPwm[NUM_WHEELS]    = {0, 0, 0, 0};
 int   appliedPwm[NUM_WHEELS] = {0, 0, 0, 0}; // PWM con signo aplicado (-255..255)
 float wheelRpm[NUM_WHEELS]   = {0, 0, 0, 0};
+mecanum_control::WheelTest wheelTest;
 
 float cmdVxPct = 0.0f;
 float cmdVyPct = 0.0f;
@@ -173,6 +176,7 @@ void setWheelSigned(uint8_t idx, int signedPwm) {
 }
 
 void brakeAllWheels() {
+  wheelTest.stop();
   cmdVxPct = cmdVyPct = cmdWPct = 0.0f;
   for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
     targetPct[i] = 0.0f;
@@ -182,47 +186,26 @@ void brakeAllWheels() {
 }
 
 void setHolonomicTargets(float vxPct, float vyPct, float wPct) {
+  wheelTest.stop(); // Una orden de conducción cancela el pulso de diagnóstico.
   cmdVxPct = constrain(vxPct, -100.0f, 100.0f);
   cmdVyPct = constrain(vyPct, -100.0f, 100.0f);
   cmdWPct  = constrain(wPct,  -100.0f, 100.0f);
 
-  float vyEff = MECANUM_INVERT_STRAFE ? -cmdVyPct : cmdVyPct;
-
-  // Mezcla Mecanum 45° (X-pattern):
-  // +vx = adelante, +vy = lateral izquierda, +w = giro antihorario
-  float raw[NUM_WHEELS] = {
-    cmdVxPct - vyEff - cmdWPct, // FL
-    cmdVxPct + vyEff + cmdWPct, // FR
-    cmdVxPct + vyEff - cmdWPct, // RL
-    cmdVxPct - vyEff + cmdWPct  // RR
-  };
-
-  // Normalizar si cualquier rueda excede 100% para conservar la trayectoria recta exacta
-  float maxMag = 0.0f;
-  for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-    maxMag = max(maxMag, fabsf(raw[i]));
-  }
-  if (maxMag > 100.0f) {
-    float scale = 100.0f / maxMag;
-    for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-      raw[i] *= scale;
-    }
-  }
+  // +vx frente, +vy izquierda, +w antihorario; orden FL, FR, RL, RR.
+  float raw[NUM_WHEELS];
+  mecanum_control::mix(cmdVxPct, cmdVyPct, cmdWPct, raw, MECANUM_INVERT_STRAFE);
 
   bool wasAnyActive = false;
   for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-    if (fabsf(targetPct[i]) >= 5.0f) {
+    if (fabsf(targetPct[i]) >= mecanum_control::kDeadbandPct) {
       wasAnyActive = true;
       break;
     }
   }
 
   for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-    if (fabsf(raw[i]) < 3.0f) {
-      raw[i] = 0.0f;
-    }
     // Reiniciar trim si la rueda frena o cambia de signo para evitar rebotes
-    if ((raw[i] == 0.0f) || ((raw[i] > 0) != (targetPct[i] > 0))) {
+    if (mecanum_control::resetTrim(targetPct[i], raw[i])) {
       trimPwm[i] = 0;
     }
     targetPct[i] = raw[i];
@@ -236,27 +219,24 @@ void setHolonomicTargets(float vxPct, float vyPct, float wPct) {
     }
     interrupts();
     lastControlMillis = lastDriveCmdMillis;
-    for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-      int mag = basePwmForTarget(targetPct[i]);
-      setWheelSigned(i, (targetPct[i] > 0.0f) ? mag : -mag);
-    }
   }
-}
-
-int basePwmForTarget(float pct) {
-  float mag = fabsf(pct);
-  if (mag < 3.0f) return 0;
-  float scaled = PWM_MIN_MOVE + ((mag - 3.0f) / 97.0f) * (PWM_MAX_DRIVE - PWM_MIN_MOVE);
-  return constrain((int)roundf(scaled), PWM_MIN_MOVE, PWM_MAX_DRIVE);
+  // Aplicar también frenado, reversa y cambios de mezcla AHORA. Antes solo el
+  // arranque se aplicaba aquí; el resto esperaba hasta el siguiente lazo de 80 ms.
+  mecanum_control::applyTargets(targetPct, trimPwm, PWM_MIN_MOVE, PWM_MAX_DRIVE, setWheelSigned);
 }
 
 void updateWheelsAndEncoders() {
   unsigned long now = millis();
 
+  if (wheelTest.expired(now, WHEEL_TEST_TIMEOUT_MS)) {
+    brakeAllWheels();
+    return;
+  }
+
   // Watchdog de seguridad si se deja de recibir AGV:D mientras avanzaba
   bool anyActive = false;
   for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-    if (fabsf(targetPct[i]) >= 3.0f) {
+    if (fabsf(targetPct[i]) >= mecanum_control::kDeadbandPct) {
       anyActive = true;
       break;
     }
@@ -289,6 +269,9 @@ void updateWheelsAndEncoders() {
     wheelRpm[i]  = sign * rpmMag;
   }
 
+  // Durante AGV:W se miden RPM, pero el lazo normal no borra el pulso a los 80 ms.
+  if (wheelTest.active) return;
+
   if (!anyActive) {
     for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
       trimPwm[i] = 0;
@@ -312,13 +295,12 @@ void updateWheelsAndEncoders() {
   // Aplicar feedforward + compensación proporcional para conservar trayectoria recta 360°
   for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
     float pct = targetPct[i];
-    if (fabsf(pct) < 3.0f) {
+    if (fabsf(pct) < mecanum_control::kDeadbandPct) {
       trimPwm[i] = 0;
       setWheelSigned(i, 0);
       continue;
     }
 
-    int baseMag = basePwmForTarget(pct);
     float ratio = fabsf(pct) / 100.0f;
 
     if (avgNormPulses >= 1.0f && ratio >= 0.25f) {
@@ -330,8 +312,7 @@ void updateWheelsAndEncoders() {
       trimPwm[i] = 0;
     }
 
-    int finalMag = constrain(baseMag + trimPwm[i], 55, PWM_MAX_DRIVE);
-    setWheelSigned(i, (pct > 0.0f) ? finalMag : -finalMag);
+    setWheelSigned(i, mecanum_control::pwmForTarget(pct, trimPwm[i], PWM_MIN_MOVE, PWM_MAX_DRIVE));
   }
 }
 
@@ -406,6 +387,12 @@ void processAgvOrBridgeLine(String &cmd) {
     return;
   }
 
+  if (cmd == "AGV:INFO") {
+    sendToMaster("OK:AGV:INFO:FW=2026-11-29-M2:ORDER=FL,FR,RL,RR:INV=" +
+                 String(INV_FL) + "," + String(INV_FR) + "," + String(INV_RL) + "," + String(INV_RR));
+    return;
+  }
+
   if (cmd == "AGV:RESET_ENC") {
     noInterrupts();
     for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
@@ -434,7 +421,7 @@ void processAgvOrBridgeLine(String &cmd) {
   }
 
   // Prueba directa de ruedas para diagnóstico en banco (0=FL, 1=FR, 2=RL, 3=RR o ALL):
-  // Ejemplo: "AGV:W:0,120" mueve solo FL adelante; "AGV:W:ALL,120" mueve las 4
+  // Ejemplo: "AGV:W:0,120" mueve solo FL durante 750 ms. AGV:STOP cancela antes.
   if (cmd.startsWith("AGV:W:")) {
     String args = cmd.substring(6);
     int comma = args.indexOf(',');
@@ -443,19 +430,15 @@ void processAgvOrBridgeLine(String &cmd) {
       int val = args.substring(comma + 1).toInt();
       val = constrain(val, -255, 255);
       brakeAllWheels();
-      if (target == "ALL") {
-        for (uint8_t i = 0; i < NUM_WHEELS; ++i) {
-          setWheelSigned(i, val);
-        }
-        sendToMaster("OK:AGV:WHEEL_TEST:ALL=" + String(val));
-      } else {
-        int idx = target.toInt();
-        if (idx >= 0 && idx < NUM_WHEELS) {
-          setWheelSigned(idx, val);
-          sendToMaster("OK:AGV:WHEEL_TEST:" + String(idx) + "=" + String(val));
-        }
+      if (target != "ALL" && target != "0" && target != "1" && target != "2" && target != "3") {
+        sendToMaster("ERR:AGV:WHEEL_INDEX");
+        return;
       }
+      const int idx = target == "ALL" ? NUM_WHEELS : target.toInt();
       lastDriveCmdMillis = millis();
+      wheelTest.start(idx, val, lastDriveCmdMillis);
+      wheelTest.apply(setWheelSigned);
+      sendToMaster("OK:AGV:WHEEL_TEST:" + target + "=" + String(val));
     }
     return;
   }

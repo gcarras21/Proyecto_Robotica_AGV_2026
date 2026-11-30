@@ -84,15 +84,104 @@ un mando o intercambiar roles. PyQt6 también lo exige después de E-STOP.
 
 | Entrada del AGV | Acción |
 | --- | --- |
-| RT / R2 | Avanzar |
-| LT / L2 | Retroceder |
-| Stick izquierdo horizontal | Girar |
+| RT / R2 | Avanzar proporcionalmente |
+| LT / L2 | Retroceder proporcionalmente |
+| Stick izquierdo horizontal | Girar sobre el centro hacia ese lado |
+| Stick derecho horizontal | Desplazamiento lateral hacia ese lado, sin girar |
+| Stick derecho vertical | Sin acción; no avanza ni retrocede |
 | X | Alternar permiso del mando del brazo |
 | A | Reservado para visión; sin acción en este flujo manual |
 
-La ruta actual del AGV actualiza el modelo diferencial y su odometría. La
-conducción física de las cuatro ruedas necesita su integración de hardware;
-no forma parte de estas correcciones de IK del brazo.
+En **main_qt.py**, la conducción física ya usa PC USB → Maestro_ESPNow →
+ESP-NOW → AGV_ESPNow (ESP32 del carrito). Este último controla cuatro motores y
+reenvía por UART2 los comandos del brazo a su otro ESP32. La interfaz anterior
+no incorpora este enlace Mecanum; para estas pruebas usar la interfaz naranja.
+
+La simulación y la trama `AGV:D` usan la misma mezcla Mecanum con saturación
+conjunta, rueda de 30 mm de radio, distancia transversal de 180 mm y entre ejes
+de 160 mm. La escala de 260 mm/s es nominal: **la pose de la arena es estimada
+a partir de órdenes**, no una medición de desplazamiento real. Las RPM recibidas
+se muestran aparte. Deslizamiento, fricción y diferencias entre motores requieren
+calibración física; no están corregidos por una pose externa.
+
+El envío activo se repite a un máximo de 20 Hz y el cero en reposo a 10 Hz.
+Soltar el mando envía el primer cero inmediatamente; el receptor aplica cambios
+de PWM al recibirlos sin esperar los 80 ms del ajuste de encoders. Si se pierde
+el enlace durante movimiento, conserva el timeout de paro de 380 ms. La aplicación
+envía `AGV:STOP` antes de desconectar/cerrar y exige neutro al conectar hardware.
+
+### Aplicar la corrección del carrito
+
+1. Actualizar la copia del proyecto de la PC de operación y cerrar/reabrir
+   `main_qt.py` para cargar el mapeo actualizado. A y X mantienen sus funciones.
+2. Cerrar la conexión hardware de la aplicación y cargar al **ESP32 del AGV**
+   `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino`, con `espnow_protocol.h`
+   y `mecanum_control.h` en su misma carpeta. Este cambio no requiere cargar
+   firmware del brazo ni cambiar el Maestro que ya usa este protocolo.
+3. Primero comprobar las ruedas individualmente con el chasis levantado y
+   apoyado de forma estable, las ruedas libres y el brazo recogido. Usar el
+   Monitor Serial a **115200**, con fin de línea, del AGV o del Maestro USB.
+   La aplicación debe estar desconectada/cerrada para no interferir con la prueba.
+4. Enviar `AGV:INFO`: debe responder `FW=2026-11-29-M2`. Enviar **un comando por
+   vez** de la siguiente tabla; cada uno produce un pulso de 750 ms y se detiene
+   solo. `AGV:STOP` lo termina antes. Identificar el frente del chasis y observar
+   cuál rueda gira y si su sentido impulsaría el vehículo hacia el frente.
+
+| Comando | Debe girar solamente | PWM / IN1 / IN2 | Encoder |
+| --- | --- | --- | --- |
+| `AGV:W:0,120` | Delantera izquierda (FL) | 32 / 33 / 25 | 36 |
+| `AGV:W:1,120` | Delantera derecha (FR) | 26 / 27 / 14 | 39 |
+| `AGV:W:2,120` | Trasera izquierda (RL) | 19 / 18 / 5 | 34 |
+| `AGV:W:3,120` | Trasera derecha (RR) | 4 / 21 / 22 | 35 |
+
+Las inversiones eléctricas conservan la calibración registrada por Gabriel:
+`INV_FL=true`, `INV_FR=false`, `INV_RL=false`, `INV_RR=true`.
+
+- Si una orden activa **otra rueda**, hay un cruce de asignación entre canales
+  y posiciones físicas. Corregir la asignación completa (motor y su encoder)
+  con alimentación apagada, o ajustar juntos los registros `kWheels` del firmware
+  según lo observado. No basta intercambiar los ejes de los sticks.
+- Si activa la rueda correcta pero gira hacia atrás, invertir **solo** su
+  bandera `INV_*` y volver a cargar. No aplicar además una segunda inversión.
+- Que el stick de giro produzca lateral es compatible, por ejemplo, con RL/RR
+  cruzadas: ambas mezclas difieren justo en esas dos ruedas. Es una hipótesis
+  de diagnóstico, **no se ha intercambiado ninguna conexión por suposición**.
+- Los rodillos de 45° deben formar una X vistos desde arriba. Contrastar con
+  el [diagrama del fabricante REV](https://docs.revrobotics.com/duo-build/mecanum-drivetrain-kit-mecanum-drivetrain/mecanum-wheel-setup-and-behavior).
+
+### Comprobación final del mando
+
+Una vez comprobados orden y sentido de las cuatro ruedas, conectar la interfaz
+naranja y centrar sticks/soltar gatillos. Probar por separado RT, LT, giro con
+stick izquierdo y lateral con stick derecho. El vertical derecho no debe hacer
+nada. Verificar primero en el aire los siguientes **sentidos lógicos**; `+`
+significa que esa rueda impulsaría al carro hacia adelante, no giro horario
+visto desde el lateral del chasis:
+
+| Acción | FL | FR | RL | RR |
+| --- | --- | --- | --- | --- |
+| Adelante | + | + | + | + |
+| Atrás | − | − | − | − |
+| Giro izquierda | − | + | − | + |
+| Giro derecha | + | − | + | − |
+| Lateral izquierda | − | + | + | − |
+| Lateral derecha | + | − | − | + |
+
+Esta convención de ejes y orden de ruedas coincide con la [cinemática Mecanum
+de WPILib](https://docs.wpilib.org/en/stable/docs/software/kinematics-and-odometry/mecanum-drive-kinematics.html).
+
+Si a una rueda le cuesta arrancar incluso con el pulso individual, comprobar
+alimentación de motores, masa común, STBY de los TB6612, conexión y rozamiento.
+El mínimo PWM se conserva en 55; no se subió la potencia sin conocer la carga.
+Con el motor y la alimentación correctos puede calibrarse `PWM_MIN_MOVE` al
+mínimo que arranque de forma fiable bajo carga. Si una RPM permanece en cero
+cuando su rueda sí gira, comprobar su encoder: el regulador compara pulsos de
+las ruedas activas y necesita que cada señal corresponda a su motor.
+
+Las pruebas automáticas no cargan firmware ni accionan el robot. Comprueban la
+mezcla del C++ real frente a Python en 343 combinaciones, botones, neutro,
+reintentos de cero, pérdida de USB y pulsos limitados. El resultado físico del
+montaje requiere las comprobaciones anteriores.
 
 ## Botones de coordenadas y articulaciones (PyQt6)
 

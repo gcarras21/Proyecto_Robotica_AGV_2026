@@ -2,6 +2,7 @@
 
 import time
 from PyQt6.QtCore import QThread, pyqtSignal, pyqtSlot
+from config import ROVER_MAX_LINEAR_SPEED, ROVER_MAX_ANGULAR_SPEED
 
 try:
     import XInput
@@ -92,7 +93,7 @@ class GamepadWorker(QThread):
         }
         now = time.perf_counter()
         if self._needs_neutral:
-            neutral = (not any((lt, rt, steer, m1_rx, m1_ry, lx, ly, rx, ry)) and
+            neutral = (not any((lt, rt, steer, m1_rx, lx, ly, rx, ry)) and
                        not any(buttons1.values()) and not any(buttons2.values()))
             if neutral and self.inputs_enabled:
                 self._needs_neutral = False
@@ -100,23 +101,13 @@ class GamepadWorker(QThread):
         if not self.inputs_enabled or self._needs_neutral:
             self._stop_agv()
         else:
-            # Control estilo juego de carreras (Forza/GT):
-            # R2 (rt): Acelerar hacia adelante proporcional.
-            # L2 (lt): Reversa hacia atrás proporcional.
-            # Stick Izq X: Volante / Giro sobre eje.
-            vx_trig = (rt - lt) * 260.0
-            w_cmd = -steer * 2.2
-
-            # Si los gatillos están activos, mandan sobre el avance longitudinal
-            if abs(rt - lt) > 0.04:
-                vx_omni = vx_trig
-            else:
-                vx_omni = m1_ry * 260.0
-
-            # Stick Der X: Desplazamiento lateral Mecanum puro (strafe)
-            vy_omni = -m1_rx * 260.0
+            # RT/LT: avance/reversa. Izq X: giro. Der X: lateral sin giro.
+            # Der Y no conduce, incluso cuando se sueltan ambos gatillos.
+            vx_trig = (rt - lt) * ROVER_MAX_LINEAR_SPEED
+            w_cmd = -steer * ROVER_MAX_ANGULAR_SPEED
+            vy_omni = -m1_rx * ROVER_MAX_LINEAR_SPEED
             self.agv_drive_cmd.emit(vx_trig, w_cmd, rt, lt, steer)
-            self.agv_omni_cmd.emit(vx_omni, vy_omni, w_cmd)
+            self.agv_omni_cmd.emit(vx_trig, vy_omni, w_cmd)
             m1_x = buttons1.get('X', False)
             if len(active) >= 2 and m1_x and not self.m1_x_prev:
                 self.set_arm_authorized(not self.arm_authorized)

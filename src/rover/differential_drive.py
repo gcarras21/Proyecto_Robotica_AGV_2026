@@ -1,15 +1,34 @@
-"""
-DifferentialDriveBase: Cinemática de la base móvil diferencial (2-DOF AGV)
-Implementa las ecuaciones 3.1 del Manual de Proyecto Final:
-- Cinemática directa de velocidades (v, omega) a partir de velocidades angulares de rueda.
-- Odometría discreta de punto muerto (dead-reckoning).
-- Cinemática inversa: mapeo de comandos (v, omega) a velocidades de rueda izquierda y derecha.
-"""
+"""Cinemática y odometría diferencial y Mecanum de 45° (orden FL, FR, RL, RR)."""
 
 import math
 import time
 from dataclasses import dataclass
 from typing import Tuple, Dict
+
+WHEEL_ORDER = ('FL', 'FR', 'RL', 'RR')
+MECANUM_DEADBAND_PCT = 3.0  # Mismo umbral que AGV_ESPNow/mecanum_control.h.
+
+
+def mix_mecanum_percent(vx: float, vy: float, w: float) -> Dict[str, float]:
+    """Replica AGV:D: +vx frente, +vy izquierda, +w antihorario.
+
+    w es esfuerzo tangencial porcentual, NO grados ni radianes por segundo.
+    Se limita el conjunto conservando proporciones antes de la banda muerta.
+    """
+    if not all(math.isfinite(value) for value in (vx, vy, w)):
+        return dict.fromkeys(WHEEL_ORDER, 0.0)
+    vx, vy, w = (max(-100.0, min(100.0, value)) for value in (vx, vy, w))
+    raw = (vx - vy - w, vx + vy + w, vx + vy - w, vx - vy + w)
+    scale = 100.0 / max(100.0, *(abs(value) for value in raw))
+    return {name: value * scale if abs(value * scale) >= MECANUM_DEADBAND_PCT else 0.0
+            for name, value in zip(WHEEL_ORDER, raw)}
+
+
+@dataclass(frozen=True)
+class MecanumCommand:
+    percentages: Tuple[int, int, int]
+    wheel_speeds: Dict[str, float]  # rad/s nominales, no realimentación de encoders
+
 
 @dataclass
 class OdometryPose:
@@ -112,6 +131,28 @@ class DifferentialDriveBase:
             'RL': (target_vx + target_vy - k * target_w) / self.r,
             'RR': (target_vx - target_vy + k * target_w) / self.r,
         }
+
+    def command_holonomic(self, vx: float, vy: float, w: float,
+                          max_wheel_speed: float) -> MecanumCommand:
+        """Una misma orden limitada para el receptor ESP-NOW y el simulador.
+
+        La mezcla física usa k*w con k = semilargo + semiancho. Convertir w
+        por una escala angular independiente cambia las proporciones al combinar
+        giro y traslación. Se cuantiza una sola vez al formato AGV:D entero y se
+        simula su mezcla exacta, incluida la saturación y banda muerta de ruedas.
+        """
+        if max_wheel_speed <= 0 or self.r <= 0 or self.lx + self.ly <= 0:
+            raise ValueError('Dimensiones y velocidad máxima deben ser positivas')
+        if not all(math.isfinite(value) for value in (vx, vy, w)):
+            vx = vy = w = 0.0
+        axes = (vx, vy, (self.lx + self.ly) * w)
+        raw = self.inverse_kinematics_holonomic(vx, vy, w)
+        peak = max(max_wheel_speed, *(abs(value * self.r) for value in raw.values()))
+        percentages = tuple(int(round(value * 100.0 / peak)) for value in axes)
+        wheel_pct = mix_mecanum_percent(*percentages)
+        wheels = {name: value * max_wheel_speed / (100.0 * self.r)
+                  for name, value in wheel_pct.items()}
+        return MecanumCommand(percentages, wheels)
 
     def update_odometry_holonomic(
         self,

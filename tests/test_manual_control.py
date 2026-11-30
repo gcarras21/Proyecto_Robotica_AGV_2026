@@ -2,7 +2,7 @@
 import math
 import os
 from types import SimpleNamespace, MethodType
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -137,7 +137,9 @@ def test_estop_sends_stop_and_blocks_pending_and_manual_commands(window):
     window.animate_trajectory([(0,90,0,90), (0,80,10,80)])
     before = window.servos.copy()
     window.emergency_stop()
-    window.serial_manager.send_raw.assert_called_once_with('STOP\n')
+    # El heartbeat de cero del carrito puede acompañar al STOP general.
+    assert [c for c in window.serial_manager.send_raw.call_args_list
+            if c.args[0] != 'AGV:D:0,0,0\n'] == [call('STOP\n')]
     window._advance_trajectory()
     window.go_home()
     window.toggle_gripper()
@@ -395,7 +397,8 @@ def test_home_calibration_waits_for_esp32_ack_and_does_not_power_motors(window):
     window.serial_manager.send_raw.reset_mock()
     window.set_current_as_home()
     assert window.servos['H'] == 100
-    window.serial_manager.send_raw.assert_called_once_with('SET_HOME\n')
+    assert [c for c in window.serial_manager.send_raw.call_args_list
+            if c.args[0] != 'AGV:D:0,0,0\n'] == [call('SET_HOME\n')]
     feed_shoulder(window,'ERR:HOME:SENSOR_NOT_READY')
     assert window.servos['H'] == 100
     window.set_current_as_home()
@@ -409,17 +412,84 @@ def test_agv_right_stick_omnidirectional_drive_and_telemetry(pad, window):
     worker.agv_omni_cmd.connect(lambda *vals: omni.append(vals))
     device.data[0]['thumbs'] = ((0.0, 0.0), (1.0, 0.5))
     worker.poll_once()
-    assert omni[-1][0] == pytest.approx(130.0)
+    assert omni[-1][0] == pytest.approx(0.0)  # Der Y no debe avanzar.
     assert omni[-1][1] == pytest.approx(-260.0)
     assert omni[-1][2] == pytest.approx(0.0)
 
     window.serial_manager.send_raw.reset_mock()
+    window.rover.reset_odometry()
     window.on_agv_omni_cmd(130.0, -260.0, 0.0)
-    window.serial_manager.send_raw.assert_called_with('AGV:D:50,-100,0\n')
+    window.serial_manager.send_raw.assert_called_with('AGV:D:33,-67,0\n')
     assert window.rover.pose.x > 0.0 and window.rover.pose.y < 0.0
 
     window.on_agv_omni_cmd(0.0, 0.0, 0.0)
     window.serial_manager.send_raw.assert_called_with('AGV:D:0,0,0\n')
     feed_shoulder(window, 'TEL:AGV:PWM:120,-120,-120,120:RPM:85,-85,-85,85')
     assert 'RPM:85,-85,-85,85' in window.lbl_agv_hw_tel.text()
+
+
+@pytest.mark.parametrize('triggers,thumbs,expected', [
+    ((0, 1), ((0, 0), (0, 0)), (260, 0, 0)),
+    ((1, 0), ((0, 0), (0, 0)), (-260, 0, 0)),
+    ((0, 0), ((-1, 0), (0, 0)), (0, 0, 2.2)),
+    ((0, 0), ((1, 0), (0, 0)), (0, 0, -2.2)),
+    ((0, 0), ((0, 0), (-1, 0)), (0, 260, 0)),
+    ((0, 0), ((0, 0), (1, 0)), (0, -260, 0)),
+    ((0, 0), ((0, 0), (0, 1)), (0, 0, 0)),
+    ((0, 0), ((0, 0), (0, -1)), (0, 0, 0)),
+])
+def test_agv_exact_requested_mapping(pad, triggers, thumbs, expected):
+    worker, device = pad
+    commands = []
+    worker.agv_omni_cmd.connect(lambda *values: commands.append(values))
+    device.data[0].update(triggers=triggers, thumbs=thumbs)
+    worker.poll_once()
+    assert commands[-1] == pytest.approx(expected)
+
+
+def test_agv_x_still_toggles_permission_once_per_press(pad):
+    worker, device = pad
+    device.data[0]['buttons'] = {'X': True}
+    worker.poll_once()
+    assert not worker.arm_authorized
+    worker.poll_once()
+    assert not worker.arm_authorized
+    device.data[0]['buttons'] = {}
+    worker.poll_once()
+    device.data[0]['buttons'] = {'X': True}
+    worker.poll_once()
+    assert worker.arm_authorized
+
+
+def test_agv_simulation_integrates_real_poll_time(window, monkeypatch):
+    clock = [10.0]
+    monkeypatch.setattr(main_window.time, 'monotonic', lambda: clock[0])
+    window.rover.reset_odometry()
+    window.drive_agv(0, 0, dt=0)
+    for _ in range(60):
+        clock[0] += 1 / 60
+        window.on_agv_omni_cmd(260, 0, 0)
+    assert window.rover.pose.x == pytest.approx(260)
+    assert window.rover.pose.y == pytest.approx(0)
+    assert window.rover.pose.theta == pytest.approx(0)
+    clock[0] += 10  # Una pausa de UI no teletransporta el modelo.
+    window.on_agv_omni_cmd(260, 0, 0)
+    assert window.rover.pose.x <= 273.00001
+
+
+def test_agv_worker_drives_one_omni_update_and_disconnect_stops(window, pad):
+    worker, device = pad
+    calls = []
+    window.drive_agv = Mock(side_effect=lambda *args, **kw: calls.append((args, kw)))
+    # Usar las conexiones de la ventana real, sin conectar la señal diferencial.
+    window.gamepad_worker.poll_once()  # Asignar los mandos estando en neutro.
+    calls.clear()
+    device.data[0]['triggers'] = (0, 1)
+    window.gamepad_worker.poll_once()
+    assert len(calls) == 1
+    assert calls[0][0] == (260, 0)
+    assert calls[0][1]['vy'] == 0
+    window.serial_manager.send_raw.reset_mock()
+    window.toggle_hardware_connection()
+    window.serial_manager.send_raw.assert_called_once_with('AGV:STOP\n')
 

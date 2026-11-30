@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Balterris | Corregir mando Mecanum, coherencia de simulacion y respuesta ESP-NOW sin modificar A ni X | `CONTROL_MANUAL.md`, `config.py`, `src/rover/differential_drive.py`, `src/hardware/agv_link.py`, `src/ui/qt/main_window.py`, `src/ui/qt/workers/gamepad_worker.py`, `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino`, `codigos esp32 temporales/AGV_ESPNow/mecanum_control.h`, `tests/test_agv_control.py`, `tests/test_agv_firmware.py`, `tests/test_manual_control.py`, `tests/firmware/test_mecanum_control.cpp` | 2026-11-29 |
 | Gabriel | Corregir QFont float en arena_2d_widget | `src/ui/qt/widgets/arena_2d_widget.py` | 2026-11-29 |
 | Gabriel | Inicializar pose del robot en zona DEPLOY (250, 250, 90 deg) | `src/rover/differential_drive.py`, `src/ui/qt/main_window.py` | 2026-11-29 |
 | Gabriel | Corregir polaridad 4 ruedas Mecanum y actualizar pista oficial 2x2m con bloques B1-B3 y Gate-1 | `codigos esp32 temporales/AGV_ESPNow/AGV_ESPNow.ino`, `src/rover/differential_drive.py`, `src/ui/qt/widgets/arena_2d_widget.py`, `src/ui/qt/widgets/gl_viewport.py`, `src/ui/qt/main_window.py` | 2026-11-29 |

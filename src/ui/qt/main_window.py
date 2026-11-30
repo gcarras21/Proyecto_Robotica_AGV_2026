@@ -32,6 +32,7 @@ from src.core.collision import CollisionEngine
 from src.core.path_planner import RRT
 from src.rover.differential_drive import DifferentialDriveBase
 from src.hardware.serial_manager import SerialManager
+from src.hardware.agv_link import AGVCommandSender
 from src.hardware.joint_calibration import joint_to_hardware, joint_from_hardware
 import serial.tools.list_ports
 from src.vision.camera import Camera
@@ -57,7 +58,8 @@ class IndustrialPendantWindow(QMainWindow):
         self.rrt = RRT(self.col)
         self.rover = DifferentialDriveBase(
             wheel_radius_mm=ROVER_WHEEL_RADIUS,
-            track_gauge_mm=180.0,
+            track_gauge_mm=ROVER_TRACK_GAUGE,
+            wheelbase_mm=ROVER_WHEELBASE,
             init_x=250.0,
             init_y=250.0,
             init_theta=math.pi / 2.0,
@@ -91,8 +93,8 @@ class IndustrialPendantWindow(QMainWindow):
         self._shoulder_sensor_fault = False
         self._last_valid_shoulder_angle = None
         self._home_calibration_pending = False
-        self._last_agv_cmd = (0, 0, 0)
-        self._last_agv_send_ts = 0.0
+        self._agv_sender = AGVCommandSender()
+        self._last_agv_update_ts = None
         self._trajectory_path = []
         self._trajectory_timer = QTimer(self)
         self._trajectory_timer.setInterval(40)
@@ -633,7 +635,7 @@ class IndustrialPendantWindow(QMainWindow):
         self.lbl_steer.setStyleSheet("font-family: monospace; font-size: 11px; color: #FF8438;")
         l_m1.addWidget(self.lbl_steer)
 
-        self.lbl_m1_omni = QLabel("Omni 360° (Stick Der): vx=0.00 | lat=0.00")
+        self.lbl_m1_omni = QLabel("Lateral (Stick Der X): 0.00")
         self.lbl_m1_omni.setStyleSheet("font-family: monospace; font-size: 11px; color: #00E5FF;")
         l_m1.addWidget(self.lbl_m1_omni)
 
@@ -1094,14 +1096,14 @@ class IndustrialPendantWindow(QMainWindow):
 
         # Actualizar barras Mando 1
         rt, lt, steer = t.get("rt", 0.0), t.get("lt", 0.0), t.get("steer", 0.0)
-        m1_rx, m1_ry = t.get("m1_rx", 0.0), t.get("m1_ry", 0.0)
+        m1_rx = t.get("m1_rx", 0.0)
         self.bar_r2.setValue(int(rt * 100))
         self.bar_l2.setValue(int(lt * 100))
         self.lbl_r2.setText(f"R2 (Avanzar): {int(rt * 100)}%")
         self.lbl_l2.setText(f"L2 (Reversa): {int(lt * 100)}%")
         self.lbl_steer.setText(f"Giro (Stick Izq X): {steer:.2f}")
         if hasattr(self, 'lbl_m1_omni'):
-            self.lbl_m1_omni.setText(f"Omni 360° (Stick Der): vx={m1_ry:.2f} | lat={m1_rx:.2f}")
+            self.lbl_m1_omni.setText(f"Lateral (Stick Der X): {m1_rx:.2f}")
 
         # Sticks Mando 2
         lx, ly = t.get("m2_lx", 0.0), t.get("m2_ly", 0.0)
@@ -1117,7 +1119,7 @@ class IndustrialPendantWindow(QMainWindow):
 
     @pyqtSlot(float, float, float)
     def on_agv_omni_cmd(self, vx, vy, w):
-        """Mueve el chasis Mecanum omnidireccional en 360° desde el Mando 1."""
+        """RT/LT avance, stick izquierdo giro, stick derecho lateral."""
         if self.gamepad_worker._needs_neutral or not self.gamepad_worker.inputs_enabled:
             vx, vy, w = 0.0, 0.0, 0.0
         self.drive_agv(vx, w, vy=vy)
@@ -1197,33 +1199,25 @@ class IndustrialPendantWindow(QMainWindow):
     # =========================================================================
     # NAVEGACIÓN Y ODOMETRÍA DEL AGV
     # =========================================================================
-    def _send_agv_hardware(self, vx, vy, w):
-        """Envía comandos holonómicos AGV:D:<vx>,<vy>,<w> con throttle anti-saturación."""
+    def _send_agv_hardware(self, percentages):
+        """Delega el envío de la orden ya calculada al enlace del carrito."""
         if not self.is_hardware_connected or not self.serial_manager:
             return
-        vx_pct = int(round(max(-100.0, min(100.0, (vx / 260.0) * 100.0))))
-        vy_pct = int(round(max(-100.0, min(100.0, (vy / 260.0) * 100.0))))
-        w_pct = int(round(max(-100.0, min(100.0, (w / 2.2) * 100.0))))
-        cmd = (vx_pct, vy_pct, w_pct)
-        if self._emergency_stopped and cmd != (0, 0, 0):
+        if self._emergency_stopped and percentages != (0, 0, 0):
             return
-        now = time.monotonic()
-        if cmd == (0, 0, 0):
-            if self._last_agv_cmd == (0, 0, 0):
-                return
-        elif self._last_agv_cmd == cmd and (now - self._last_agv_send_ts) < 0.05:
-            return
-        elif self._last_agv_cmd != (0, 0, 0) and (now - self._last_agv_send_ts) < 0.05 and cmd != (0, 0, 0):
-            return
-        self._last_agv_cmd = cmd
-        self._last_agv_send_ts = now
-        self.serial_manager.send_raw(f"AGV:D:{vx_pct},{vy_pct},{w_pct}\n")
+        self._agv_sender.send(self.serial_manager, percentages)
 
-    def drive_agv(self, v, w, dt=0.033, vy=0.0, send_hardware=True):
+    def drive_agv(self, v, w, dt=None, vy=0.0, send_hardware=True):
         """Calcula cinemática inversa Mecanum y actualiza odometría, visores y ESP32."""
         if self._emergency_stopped and (v != 0 or vy != 0 or w != 0):
             return
-        wheels = self.rover.inverse_kinematics_holonomic(v, vy, w)
+        now = time.monotonic()
+        if dt is None:
+            dt = (1.0 / 60.0 if self._last_agv_update_ts is None else
+                  max(0.0, min(0.05, now - self._last_agv_update_ts)))
+        self._last_agv_update_ts = now
+        command = self.rover.command_holonomic(v, vy, w, ROVER_MAX_LINEAR_SPEED)
+        wheels = command.wheel_speeds
         pose = self.rover.update_odometry_holonomic(
             wheels['FL'], wheels['FR'], wheels['RL'], wheels['RR'], dt=dt
         )
@@ -1244,7 +1238,7 @@ class IndustrialPendantWindow(QMainWindow):
             f"RL={wheels['RL']:.1f} RR={wheels['RR']:.1f} rad/s"
         )
         if send_hardware:
-            self._send_agv_hardware(v, vy, w)
+            self._send_agv_hardware(command.percentages)
 
     def reset_agv_odometry(self):
         """Reinicia la pose a la Zona de Despliegue oficial IMEC4410 (250, 250, 90°)."""
@@ -1260,7 +1254,8 @@ class IndustrialPendantWindow(QMainWindow):
             self.arena_2d.set_pose(250.0, 250.0, math.pi / 2.0, 0.0, 0.0, 0.0, 0.0)
         if hasattr(self, 'lbl_agv_pos'):
             self.lbl_agv_pos.setText("Posición: X=250.0 mm | Y=250.0 mm | θ=90.0°")
-        self.drive_agv(0.0, 0.0, send_hardware=False)
+        self.drive_agv(0.0, 0.0, dt=0.0, send_hardware=False)
+        self._last_agv_update_ts = None
 
     # =========================================================================
     # COMUNICACIÓN SERIAL HARDWARE (ESP32 / ARDUINO)
@@ -1302,6 +1297,8 @@ class IndustrialPendantWindow(QMainWindow):
                 self.serial_manager = SerialManager(port, BAUD_RATE)
                 if self.serial_manager.arduino:
                     self.is_hardware_connected = True
+                    self._agv_sender.stop(self.serial_manager)
+                    self.gamepad_worker._needs_neutral = True
                     self.combo_ports.setEnabled(False)
                     self.btn_refresh_ports.setEnabled(False)
                     self.btn_hw_connect.setText("🔌 Desconectar HW")
@@ -1315,6 +1312,7 @@ class IndustrialPendantWindow(QMainWindow):
                 QMessageBox.critical(self, "Error de Conexión", str(e))
         else:
             if self.serial_manager:
+                self._agv_sender.stop(self.serial_manager)
                 self.serial_manager.close()
             self.is_hardware_connected = False
             self.combo_ports.setEnabled(True)
@@ -1560,7 +1558,7 @@ class IndustrialPendantWindow(QMainWindow):
         self._emergency_stopped = True
         self.gamepad_worker.set_inputs_enabled(False)
         self._cancel_trajectory()
-        self._last_agv_cmd = (0, 0, 0)
+        self._agv_sender.reset()
         self.drive_agv(0.0, 0.0, send_hardware=False)
         if self.is_hardware_connected and self.serial_manager:
             self.serial_manager.send_raw("STOP\n")
@@ -1585,5 +1583,7 @@ class IndustrialPendantWindow(QMainWindow):
         if self.camera:
             self.camera.stop()
         if self.serial_manager:
+            if self.is_hardware_connected:
+                self._agv_sender.stop(self.serial_manager)
             self.serial_manager.close()
         event.accept()

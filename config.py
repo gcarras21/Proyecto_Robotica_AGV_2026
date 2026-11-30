@@ -133,11 +133,11 @@ ROVER_WHEEL_RADIUS = 30.0   # Radio de la rueda 60MM-K en mm (Diámetro 60 mm)
 ROVER_TRACK_GAUGE = 180.0   # Distancia entre centros de rueda en mm
 ROVER_WHEELBASE = 160.0     # Distancia longitudinal entre ejes de rueda en mm
 ROVER_ENCODER_CPR = 330     # Pulsos por revolución tras reductora
-ROVER_MAX_LINEAR_SPEED = 280.0  # Velocidad lineal máxima en mm/s
+ROVER_MAX_LINEAR_SPEED = 260.0  # Escala nominal de velocidad de rueda, mm/s (no medida)
 ROVER_MAX_ANGULAR_SPEED = 2.2   # Velocidad angular máxima en rad/s
 
 # --- Sistema de Control Dual (2 Mandos Xbox por Bluetooth) ---
-# Mando 1: AGV / Maestro (R2 Avanzar, L2 Reversa, Stick Izq Giro, A Pick Visión, X Permiso Brazo)
+# Mando 1: AGV (RT avance, LT reversa, Izq X giro, Der X lateral; Der Y sin acción)
 # Mando 2: Brazo Robótico / Subordinado (Depende del permiso activado por Mando 1)
 DUAL_OPERATOR_CONFIG = {
     'default_agv_slot': 0,      # Ranura XInput por defecto para el Operador del Carro

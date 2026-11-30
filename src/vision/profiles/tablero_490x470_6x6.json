@@ -16,10 +16,10 @@
     "pose_in_arm_base": {"xyz_mm": null, "yaw_deg": null}
   },
   "target_marker": {
-    "id": 5,
-    "length_mm": null,
-    "height_above_reference_mm": null,
-    "grasp_offset_marker_mm": null
+    "id": 11,
+    "length_mm": 22.0,
+    "height_above_reference_mm": 60.0,
+    "grasp_offset_marker_mm": [0.0, 0.0, -20.0]
   },
   "quality": {
     "max_reference_rms_px": 2.0,
@@ -41,6 +41,9 @@
     "yaw_status": "-90 grados corresponde al cuarto de vuelta observado en los impresos. Es una orientación nominal; comprobar alineación real en el video calibrado",
     "center_marker_status": "En la foto actualizada se detectaron automáticamente los cinco IDs 0,1,2,3,4 con DICT_6X6_250 y refinamiento subpíxel estándar; el central 4 ya tiene detección completa",
     "camera_status": "Las fotos se usaron para comprobar IDs, disposición y orientación nominal; no se usaron para estimar intrínsecos ni calibrar el video real de Camo",
-    "pending": "Calibración del video real de Camo y medidas de marcadores 5/6, alturas y offsets de montaje/agarre"
+    "target_marker_status": "En la foto de la pieza se detectó ID 11 con DICT_6X6_250, junto a los cinco marcadores del marco. Se configura ese ID real; el perfil general conserva su ID 5 predeterminado",
+    "target_measurements": "Lado negro aproximado 22 mm, confirmado sin margen blanco. Altura de cara impresa 60 mm y altura deseada de punta de garra 40 mm sobre cartulina, informadas por el usuario",
+    "grasp_xy_status": "Se supone agarre alineado verticalmente con el centro del marcador: offsets X/Y=0. Si el marcador o el agarre quedan descentrados, medir y corregir esos dos offsets",
+    "pending": "Calibración del video real de Camo; tamaño, altura y offset de montaje del marcador 6 cuando la base del robot esté disponible"
   }
 }

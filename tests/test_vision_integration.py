@@ -260,6 +260,41 @@ def test_manual_input_cancels_scan_queued_after_closing_preview(window, monkeypa
     assert window._vision_worker is None
 
 
+def test_gui_calibrates_existing_aruco_board_in_worker_without_robot(window, monkeypatch, app, tmp_path):
+    from src.vision.tests.test_aruco_calibration import write_aruco_photos
+    from src.vision.calibration import CameraCalibration
+    _, _, scene_path, photos = write_aruco_photos(tmp_path)
+    destination = tmp_path / 'camera_gui.json'
+    window.vision_scene_path.setText(str(scene_path))
+    assert window.vision_calibration_pattern.currentData() == 'aruco'
+    assert not window.vision_columns.isEnabled()
+    monkeypatch.setattr(window.__class__.__module__ + '.QFileDialog.getOpenFileNames',
+                        lambda *args: ([str(path) for path in photos], ''))
+    monkeypatch.setattr(window.__class__.__module__ + '.QFileDialog.getSaveFileName',
+                        lambda *args: (str(destination), ''))
+    heartbeat = []
+    QTimer.singleShot(20, lambda: heartbeat.append(True))
+    window.start_vision_calibration()
+    assert window._vision_worker is not None and window._vision_mode == 'calibrate'
+    deadline = time.monotonic() + 15
+    try:
+        while window._vision_worker is not None and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.003)
+    finally:
+        if window._vision_worker is not None:
+            window._vision_worker.requestInterruption()
+            window._vision_worker.wait(3000)
+            app.processEvents()
+    assert window._vision_worker is None
+    assert destination.is_file(), window.lbl_detect_status.text()
+    assert CameraCalibration.load(destination).details['pattern'] == 'aruco_board'
+    assert heartbeat
+    window.serial_manager.send_command.assert_not_called()
+    window.vision_calibration_pattern.setCurrentIndex(1)
+    assert window.vision_columns.isEnabled()  # La alternativa de ajedrez conserva su flujo.
+
+
 def synthetic_settings(tmp_path):
     data, calibration, corners, _ = synthetic_scene(distortion=False)
     scene_path, calibration_path = tmp_path / 'scene.json', tmp_path / 'camera.json'

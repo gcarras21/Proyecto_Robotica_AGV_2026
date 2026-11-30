@@ -11,6 +11,7 @@ from src.controllers.vision_pick_controller import build_pick_plan
 from src.core.kinematics import Kinematics
 from src.vision.aruco_pipeline import ArucoVision, SceneConfig
 from src.vision.calibration import CameraCalibration, calibrate_photos
+from src.vision.aruco_calibration import calibrate_aruco_photos
 from src.vision.camera import Camera
 from src.vision.session import VisionSession
 
@@ -65,8 +66,14 @@ class VisionWorker(QThread):
     def _calibrate(self):
         self.status_changed.emit('Calibrando cámara con fotos originales…')
         s = self.settings
-        result = calibrate_photos(s['photos'], s['columns'], s['rows'], s['square_mm'],
-                                  cancel_requested=self.isInterruptionRequested)
+        if s.get('pattern', 'chessboard') == 'aruco':
+            result = calibrate_aruco_photos(s['photos'], SceneConfig.load(s['scene_path']),
+                                            cancel_requested=self.isInterruptionRequested)
+        elif s.get('pattern', 'chessboard') == 'chessboard':
+            result = calibrate_photos(s['photos'], s['columns'], s['rows'], s['square_mm'],
+                                      cancel_requested=self.isInterruptionRequested)
+        else:
+            raise ValueError('Método de calibración desconocido')
         if self.isInterruptionRequested():
             return
         result.save(s['calibration_path'])

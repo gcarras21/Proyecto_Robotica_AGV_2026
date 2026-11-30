@@ -9,6 +9,7 @@ import cv2
 
 from .aruco_pipeline import ArucoVision, SceneConfig
 from .calibration import CameraCalibration, CalibrationError, calibrate_photos
+from .aruco_calibration import calibrate_aruco_photos
 from .camera import Camera, parse_camera_source
 from .patterns import generate_patterns
 from .session import VisionSession
@@ -61,10 +62,12 @@ def build_parser():
     init.add_argument('--output', type=Path, default=LOCAL_DIR / 'scene.json')
     calibration = sub.add_parser('calibrate', help='Calibrar intrínsecos con fotos originales')
     calibration.add_argument('--images', nargs='+', required=True)
+    calibration.add_argument('--pattern', choices=('chessboard', 'aruco'), default='chessboard')
+    calibration.add_argument('--scene', type=Path, help='Perfil del marco conocido para --pattern aruco')
     calibration.add_argument('--columns', type=int, default=9, help='Esquinas interiores por fila')
     calibration.add_argument('--rows', type=int, default=6, help='Esquinas interiores por columna')
     calibration.add_argument('--square-mm', type=float, default=20)
-    calibration.add_argument('--min-views', type=int, default=8)
+    calibration.add_argument('--min-views', type=int, help='Mínimo: 12 con ArUco; 8 por defecto con ajedrez')
     calibration.add_argument('--max-rms-px', type=float, default=2)
     calibration.add_argument('--output', type=Path, default=LOCAL_DIR / 'camera.json')
     for name, description in [('analyze', 'Analizar una foto sin abrir cámara'),
@@ -99,8 +102,14 @@ def run(args):
         print(f'Completar medidas reales en {args.output}')
         return 0
     if args.command == 'calibrate':
-        calibration = calibrate_photos(photo_paths(args.images), args.columns, args.rows, args.square_mm,
-                                       args.min_views, args.max_rms_px)
+        if args.pattern == 'aruco':
+            if args.scene is None:
+                raise CalibrationError('Indicar --scene con las medidas del marco de cinco ArUco')
+            calibration = calibrate_aruco_photos(photo_paths(args.images), SceneConfig.load(args.scene),
+                                                args.min_views if args.min_views is not None else 12, args.max_rms_px)
+        else:
+            calibration = calibrate_photos(photo_paths(args.images), args.columns, args.rows, args.square_mm,
+                                           args.min_views if args.min_views is not None else 8, args.max_rms_px)
         calibration.save(args.output)
         print(f'Calibración guardada: {args.output}; RMS {calibration.rms_px:.3f} px; '
               f'{calibration.details["views"]} fotos aceptadas. Falta verificar medidas en la pista.')

@@ -92,7 +92,8 @@ class SceneConfig:
     def load(cls, path):
         return cls(json.loads(Path(path).read_text(encoding='utf-8')))
 
-    def missing_geometry(self):
+    def missing_reference_geometry(self):
+        """Solo el marco: permite calibrar sin tener el robot ni la pieza."""
         missing = []
         for marker in self.references:
             name = f'referencia {marker["id"]}'
@@ -102,6 +103,10 @@ class SceneConfig:
                 missing.append(f'{name}: medir length_mm (lado negro exterior)')
             if not _number(marker.get('yaw_deg', 0)):
                 missing.append(f'{name}: yaw_deg inválido')
+        return missing
+
+    def missing_geometry(self):
+        missing = self.missing_reference_geometry()
         for role, marker in (('base', self.base), ('pieza', self.target)):
             if not _number(marker.get('length_mm'), 0) or marker['length_mm'] == 0:
                 missing.append(f'{role}: medir length_mm')

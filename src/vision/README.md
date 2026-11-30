@@ -3,7 +3,8 @@
 Percepción e integración de recogida para Balterris, Gabriel y Mich.
 La percepción, patrones y calibraciones viven en `src/vision/`; su integración autorizada
 con interfaz, mandos y secuencia está en `src/ui/qt/` y `src/controllers/`.
-Se eligieron cámara fija mirando desde arriba y diccionario `DICT_4X4_50`.
+La cámara queda fija mirando desde arriba. La plantilla general usa `DICT_4X4_50`;
+el [tablero real de 49×47 cm](profiles/README.md) usa `DICT_6X6_250` y pieza ID 11.
 
 | IDs predeterminados | Función |
 | --- | --- |
@@ -22,6 +23,8 @@ respecto al origen donde se monta el brazo, aunque se muevan sus articulaciones.
 - Detecta los siete ArUco y calcula la posición de agarre en mm respecto al montaje del brazo,
   compensando traslación y giro del carrito, distorsión de la cámara y altura de los marcadores.
 - Permite calibrar con fotos y analizar imágenes sin cámara conectada.
+- Permite calibrar la lente con el propio marco ArUco medido: no exige imprimir
+  ajedrez. Usa las cuatro referencias exteriores y comprueba la quinta sin incluirla en el ajuste.
 - `VisionSession` mantiene la cámara cerrada hasta `activate()` o `scan_once()`.
   Una captura de diagnóstico se cierra al terminar, agotar tiempo o producirse una excepción.
 - Una observación estable requiere cinco frames recientes y distintos, con pieza y chasis
@@ -52,11 +55,14 @@ libera los intentos de apertura fallidos y elimina imágenes antiguas al cerrar 
    `0`, `1`, `2`… Pulsar **Iniciar Cámara** para reconocer el teléfono en la vista previa.
    La cámara permanece apagada al iniciar la aplicación. También se acepta una URL de video
    `http://…`, `https://…` o `rtsp://…` si su método USB publica un stream local.
-3. Para las fotos, elegir ancho/alto, mostrar el tablero completo y pulsar **Guardar foto original**
+3. Cargar el perfil del marco con sus medidas. Se preselecciona el perfil local si existe,
+   o el del tablero real de 49×47 cm. Para las fotos, elegir ancho/alto, mostrar los cinco
+   ArUco del marco completos y pulsar **Guardar foto original**
    en cada pose. Guarda PNG del frame recibido en `src/vision/local/fotos/`, sin anotaciones ni
    reducir al tamaño de la ventana. Esta resolución puede diferir de la foto de la app del teléfono.
-4. Cerrar la vista previa. Ajustar esquinas interiores y tamaño medido del cuadro y pulsar
-   **Calibrar cámara con fotos**; seleccionar las fotos originales y el JSON de salida.
+4. Cerrar la vista previa. En **Calibrar con**, elegir **Marco ArUco existente**
+   y pulsar **Calibrar cámara con fotos**; seleccionar las fotos originales y el JSON de salida.
+   La alternativa **Ajedrez (opcional)** habilita filas, columnas y tamaño de cuadro.
    La calibración se ejecuta en segundo plano. Se pueden compartir esos PNG por el chat.
 5. **Cargar medidas del marco/base/pieza** y **Cargar calibración de cámara**. La plantilla
    incompleta permite diagnosticar IDs, pero no iniciar movimientos con medidas inventadas.
@@ -91,7 +97,10 @@ durante la ruta, con el chasis nivelado. Esta versión no hace seguimiento visua
 durante el descenso. Imágenes antiguas, resultados de tareas canceladas, cambios de postura
 y conexión durante la captura se descartan antes de comenzar a mover.
 
-## 1. Preparar los impresos
+## 1. Impresos opcionales
+
+El marco ArUco que ya tienen sirve para calibrar; no hace falta imprimir otro patrón.
+Esta sección permite generar etiquetas de reemplazo o un ajedrez alternativo.
 
 Desde la raíz del proyecto, con el entorno Python del proyecto:
 
@@ -117,24 +126,44 @@ Se pueden usar otros tamaños; registrar sus medidas reales en los parámetros c
 Se pueden compartir las fotos originales por el chat; idealmente en un ZIP para conservarlas.
 Necesitamos:
 
-1. **15–25 fotos nítidas** del tablero completo, tomadas con la misma cámara que usará el AGV.
-2. Variar posición dentro de la imagen, distancia e inclinación del tablero en ambos ejes;
-   incluir centro, bordes y esquinas. Evitar una serie de fotos frontales casi idénticas.
+1. **15–25 fotos nítidas** del marco con los cinco ArUco 0–4 completos, tomadas desde
+   el mismo video de Camo que usará el sistema. La base del robot no hace falta para calibrar.
+2. Variar posición dentro de la imagen, distancia e inclinación relativa de cámara/tablero
+   en ambos ejes; incluir inclinaciones de unos 15–30° en varias direcciones, centro y bordes.
+   Se puede mover el teléfono o el tablero, manteniendo el cartón plano y rígido.
+   No usar una serie de imágenes frontales casi idénticas.
 3. Mantener resolución, enfoque y zoom que se usarán en la prueba. Desactivar autoenfoque
    si permite mantener una distancia de trabajo enfocada y repetible.
 4. Enviar los archivos originales, sin recortar ni redimensionar; una foto de un teléfono
    diferente no calibra la cámara del sistema.
-5. Indicar número de esquinas interiores, lado medido del cuadro en mm, modelo de cámara
-   y resolución de captura. Con estos impresos, usar 9×6 y el lado real cercano a 20 mm.
+5. Mantener fijas las posiciones y giros de los marcadores pegados. Sus medidas son las del
+   perfil de escena cargado: centros, lados negros y orientación. La pieza y la base no se
+   usan para calibrar; pueden estar fuera de la imagen y no deben tapar los cinco del marco.
+
+Con el propio marco, desde terminal:
 
 ```powershell
-python -m src.vision calibrate --images src/vision/local/fotos --columns 9 --rows 6 --square-mm 20
+python -m src.vision calibrate --pattern aruco --scene src/vision/profiles/tablero_490x470_6x6.json --images src/vision/local/fotos
+```
+
+El ajuste usa las esquinas de las cuatro referencias exteriores. El marcador central 4 se
+reserva para comprobar la calibración en cada foto y no participa ni en K/distorsión ni en
+las poses de ajuste. Se requiere un mínimo de 12 vistas aceptadas, diversidad de posiciones/
+escalas y al menos 15° de diversidad de normales estimadas. Se rechaza un error de ajuste
+superior a 2 px o una validación del quinto superior al umbral del perfil (3 px por defecto).
+Una sola foto del marco permite detectar códigos, pero no satisface esta calibración de lente.
+
+Como alternativa opcional, si ya se dispone de ajedrez: indicar número de esquinas interiores
+y lado medido del cuadro en mm. El patrón proporcionado tiene 9×6 esquinas y cuadros nominales de 20 mm.
+
+```powershell
+python -m src.vision calibrate --pattern chessboard --images src/vision/local/fotos --columns 9 --rows 6 --square-mm 20
 ```
 
 También acepta archivos individuales o un comodín entre comillas. Guarda `local/camera.json`
-con K, distorsión, resolución, RMS y errores por foto. El mínimo técnico son ocho vistas
-aceptadas; se recomiendan más. Rechaza fotos ilegibles, de distinta resolución, repetidas o
-sin tablero completo. La diversidad geométrica y un RMS bajo son comprobaciones parciales:
+con K, distorsión, resolución, método, RMS y errores por foto. Con ajedrez el mínimo técnico
+se mantiene en ocho vistas; con ArUco son doce. Rechaza fotos ilegibles, de distinta resolución,
+repetidas o sin el patrón requerido. La diversidad geométrica y un RMS bajo son comprobaciones parciales:
 la precisión física se verifica después con distancias conocidas en la zona real.
 
 La calibración de lente puede reutilizarse en otra pista si no cambian cámara, resolución,
@@ -144,8 +173,9 @@ lo que hace este módulo en cada frame. No se escala K automáticamente para otr
 ## 3. Medir la escena de cada pista
 
 Completar `src/vision/local/scene.json`. Los `null` de la plantilla son medidas pendientes;
-no se sustituyen por dimensiones supuestas. El tablero de ajedrez sirve para la lente;
-**el marco ArUco y sus medidas sirven para localizar la escena**.
+no se sustituyen por dimensiones supuestas. **El marco ArUco y sus medidas sirven para localizar
+la escena y también para calibrar la lente usando varias vistas**. La calibración de lente
+se obtiene con una serie de fotos; la pose del marco se recalcula después en cada frame.
 
 Convención: plano de referencia Z=0, +Z arriba, +X y +Y perpendiculares formando un sistema
 de mano derecha. Por ejemplo, vistos desde arriba, +X a la derecha y +Y hacia arriba.
@@ -254,6 +284,7 @@ No abren cámaras ni conectan hardware. No sustituyen fotos reales, medidas de m
 verificación del error físico con regla en varios puntos de la pista.
 
 Fuentes de las convenciones y APIs: [calibración de cámara de OpenCV](https://legacy-docs.opencv.org/4.x/d4/d94/tutorial_camera_calibration.html),
+[calibración con ArUco](https://legacy-docs.opencv.org/4.x/da/d13/tutorial_aruco_calibration.html),
 [solvePnP y transformaciones de pose](https://legacy-docs.opencv.org/4.x/d5/d1f/calib3d_solvePnP.html),
 [detección y esquinas de ArUco](https://legacy-docs.opencv.org/4.x/d5/dae/tutorial_aruco_detection.html).
 Las URL de video usan los tiempos de apertura/lectura del backend FFmpeg descritos en

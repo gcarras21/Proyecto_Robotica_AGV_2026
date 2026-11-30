@@ -808,9 +808,10 @@ class IndustrialPendantWindow(QMainWindow):
         self.vision_height = QSpinBox(); self.vision_height.setRange(120, 8192); self.vision_height.setValue(720)
         form.addRow('Ancho solicitado:', self.vision_width)
         form.addRow('Alto solicitado:', self.vision_height)
-        self.vision_scene_path = QLineEdit(str(VISION_DIR / 'local' / 'scene.json'))
-        if not Path(self.vision_scene_path.text()).is_file():
-            self.vision_scene_path.setText(str(VISION_DIR / 'scene_template.json'))
+        local_scene = VISION_DIR / 'local' / 'scene.json'
+        known_scene = VISION_DIR / 'profiles' / 'tablero_490x470_6x6.json'
+        default_scene = local_scene if local_scene.is_file() else (known_scene if known_scene.is_file() else VISION_DIR / 'scene_template.json')
+        self.vision_scene_path = QLineEdit(str(default_scene))
         self.vision_calibration_path = QLineEdit(str(VISION_DIR / 'local' / 'camera.json'))
         form.addRow('Escena (medidas):', self.vision_scene_path)
         form.addRow('Calibración lente:', self.vision_calibration_path)
@@ -833,6 +834,13 @@ class IndustrialPendantWindow(QMainWindow):
         v_layout.addWidget(self.btn_vision_photo)
 
         board_form = QFormLayout()
+        self.vision_calibration_pattern = QComboBox()
+        self.vision_calibration_pattern.addItem('Marco ArUco existente', 'aruco')
+        self.vision_calibration_pattern.addItem('Ajedrez (opcional)', 'chessboard')
+        self.vision_calibration_pattern.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.vision_calibration_pattern.setMinimumContentsLength(12)
+        self.vision_calibration_pattern.setToolTip('Usar el marco ArUco medido sin imprimir otro patrón; el ajedrez es opcional.')
+        board_form.addRow('Calibrar con:', self.vision_calibration_pattern)
         self.vision_columns = QSpinBox(); self.vision_columns.setRange(3, 30); self.vision_columns.setValue(9)
         self.vision_rows = QSpinBox(); self.vision_rows.setRange(3, 30); self.vision_rows.setValue(6)
         self.vision_square_mm = QDoubleSpinBox(); self.vision_square_mm.setRange(1, 200); self.vision_square_mm.setValue(20)
@@ -872,7 +880,7 @@ class IndustrialPendantWindow(QMainWindow):
         card_detect.setStyleSheet("background-color: #FFFDFB; border: 1px solid #EBDCD0; border-radius: 6px; padding: 6px;")
         l_det = QVBoxLayout(card_detect)
         l_det.addWidget(QLabel("Detección de Objetivos:"))
-        self.lbl_detect_status = QLabel('Cámara apagada. Marco 0–4 · pieza 5 · base 6.\nRoll de muñeca: conserva el ajuste actual.')
+        self.lbl_detect_status = QLabel('Cámara apagada. Usar el perfil del marco, pieza y base.\nRoll de muñeca: conserva el ajuste actual.')
         self.lbl_detect_status.setWordWrap(True)
         self.lbl_detect_status.setStyleSheet("color: #8E7569; font-size: 11px;")
         l_det.addWidget(self.lbl_detect_status)
@@ -884,6 +892,8 @@ class IndustrialPendantWindow(QMainWindow):
         scroll.setWidget(v_panel)
         scroll.setMinimumWidth(310)
         layout.addWidget(scroll, stretch=1)
+        self.vision_calibration_pattern.currentIndexChanged.connect(self._refresh_vision_controls)
+        self._refresh_vision_controls()
         return tab
 
     # =========================================================================
@@ -1791,10 +1801,13 @@ class IndustrialPendantWindow(QMainWindow):
     def _refresh_vision_controls(self):
         busy = self._vision_worker is not None or self._vision_pick.active
         for widget in (self.vision_source, self.vision_width, self.vision_height, self.vision_scene_path,
-                       self.vision_calibration_path, self.vision_columns, self.vision_rows, self.vision_square_mm,
+                       self.vision_calibration_path, self.vision_calibration_pattern,
                        self.vision_pitch, self.vision_clearance, self.vision_lift, self.btn_load_scene,
                        self.btn_load_camera_calibration, self.btn_vision_calib, self.btn_vision_pick):
             widget.setEnabled(not busy)
+        chessboard = self.vision_calibration_pattern.currentData() == 'chessboard'
+        for widget in (self.vision_columns, self.vision_rows, self.vision_square_mm):
+            widget.setEnabled(not busy and chessboard)
         self.btn_toggle_cam.setEnabled(not busy or self._vision_mode == 'preview')
         self.btn_toggle_cam.setText('⏹️ Cerrar cámara' if self._vision_mode == 'preview' else '▶️ Iniciar Cámara')
         self.btn_vision_photo.setEnabled(self._vision_mode == 'preview' and self._vision_worker is not None)
@@ -1901,6 +1914,16 @@ class IndustrialPendantWindow(QMainWindow):
         if self._vision_worker is not None or self._vision_pick.active:
             self._vision_report('Cierra la vista previa antes de calibrar con fotos.')
             return
+        pattern = self.vision_calibration_pattern.currentData()
+        if pattern == 'aruco':
+            try:
+                scene = SceneConfig.load(self.vision_scene_path.text())
+                missing = scene.missing_reference_geometry()
+                if missing:
+                    raise ValueError('; '.join(missing))
+            except Exception as exc:
+                self._vision_report('Cargar medidas del marco antes de calibrar: ' + str(exc))
+                return
         photos, _ = QFileDialog.getOpenFileNames(self, 'Seleccionar fotos originales del tablero',
                                                str(VISION_DIR / 'local' / 'fotos'), 'Fotos (*.png *.jpg *.jpeg *.bmp *.tif)')
         if not photos:
@@ -1911,7 +1934,8 @@ class IndustrialPendantWindow(QMainWindow):
             return
         self.vision_calibration_path.setText(path)
         settings = {'photos': photos, 'columns': self.vision_columns.value(), 'rows': self.vision_rows.value(),
-                    'square_mm': self.vision_square_mm.value(), 'calibration_path': path}
+                    'square_mm': self.vision_square_mm.value(), 'calibration_path': path,
+                    'pattern': pattern, 'scene_path': self.vision_scene_path.text()}
         self._start_vision_task('calibrate', settings)
 
     def _vision_ready_to_pick(self, require_settled=True):

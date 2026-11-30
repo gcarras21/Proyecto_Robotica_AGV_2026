@@ -103,15 +103,32 @@ El robot no necesita una posición fija respecto al tablero: el ArUco 6 localiza
 montaje. Sí se necesita el offset **fijo del 6 respecto al origen del brazo**, además
 de las alturas de los marcadores y del offset del marcador de la pieza al punto de agarre.
 
-Esta foto es solo referencia del tablero y lectura de códigos. Falta calibrar la
-cámara real del teléfono por Camo y comprobar las medidas con ese video. La calibración
-de lente con tablero de ajedrez y las medidas del marco ArUco cumplen funciones distintas;
-esta configuración no las considera equivalentes ni sustituye una por otra.
+## Calibrar la lente sin imprimir otro patrón
 
-Está disponible el [tablero de ajedrez para la lente](calibracion_ajedrez_9x6_20mm_A4.svg):
-A4 horizontal, 9×6 esquinas interiores (10×7 cuadros), cada cuadro nominal de 20 mm.
-Descargar el SVG y abrirlo para imprimir al 100 %, sin ajustar a página. Medir el
-cuadro impreso y usar ese tamaño real en la interfaz. No calibrar fotografiando
-el patrón mostrado en una pantalla ni usar la imagen anotada/reducida del visor.
-Guardar 15–25 fotos originales desde la vista previa de Camo, variando posición,
-distancia e inclinación del tablero plano. Esa captura no requiere tener la base del robot.
+Se puede usar este mismo marco. En la interfaz seleccionar **Calibrar con → Marco ArUco
+existente**. El ajedrez ya no es requisito y los datos de la base no bloquean
+esta calibración. En terminal, el equivalente es:
+
+```powershell
+python -m src.vision calibrate --pattern aruco --scene src/vision/profiles/tablero_490x470_6x6.json --images src/vision/local/fotos
+```
+
+Guardar 15–25 fotos originales desde la vista previa de Camo, con los cinco IDs visibles.
+Variar posición, distancia e inclinación relativa de cámara/tablero en ambos ejes (unos
+15–30° en diferentes direcciones); mantener el cartón plano y rígido, sin reubicar etiquetas.
+Mover el teléfono o el tablero según sea cómodo, conservando enfoque, zoom y resolución.
+Usar el botón **Guardar foto original**; el marco puede estar sin robot ni pieza.
+
+Se requieren al menos 12 vistas aceptadas. Los cuatro exteriores ajustan K/distorsión y
+poses; el 4 central se reserva como comprobación y no entra en ese ajuste. El método
+descarta fotos repetidas, resoluciones mezcladas y referencias incompletas, y rechaza
+vistas sin suficiente diversidad o errores por encima de los umbrales de calidad.
+
+Las fotos de contexto ya enviadas se usaron para verificar códigos y montaje. Para calibrar
+el flujo real necesitamos las originales de Camo. La calibración de lente requiere esa
+serie de vistas; una sola foto con las medidas del marco no sustituye el ajuste de K/distorsión.
+La precisión física sigue pendiente de comprobar con distancias reales tras la calibración.
+
+El [tablero de ajedrez](calibracion_ajedrez_9x6_20mm_A4.svg) queda como alternativa opcional:
+A4 horizontal, 9×6 esquinas interiores y cuadros nominales de 20 mm. Solo quien elija ese
+método necesita imprimirlo y medir sus cuadros; este montaje puede usar directamente los ArUco.

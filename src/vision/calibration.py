@@ -1,4 +1,4 @@
-"""Calibración intrínseca desde fotos originales de un tablero de ajedrez."""
+"""Intrínsecos desde correspondencias métricas; detector de ajedrez opcional."""
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
@@ -70,16 +70,19 @@ def checkerboard_points(columns, rows, square_mm):
     return points
 
 
-def calibrate_observations(observations: Sequence[np.ndarray], image_size, columns=9, rows=6,
-                           square_mm=20.0, min_views=8, max_rms_px=2.0):
-    """Calcula K/distorsión. No guarda nada hasta que el llamador lo solicite."""
-    if min_views < 3 or len(observations) < min_views:
+def calibrate_point_sets(object_points, image_points, image_size, min_views=8,
+                          max_rms_px=2.0, min_normal_span_deg=8.0, details=None,
+                          cancel_requested=None):
+    """Ajuste común para patrones planos. Devuelve calibración y poses por vista."""
+    if min_views < 3 or len(image_points) < min_views:
         raise CalibrationError(f'Se necesitan al menos {min_views} vistas válidas y diferentes')
     if not np.isfinite(max_rms_px) or max_rms_px <= 0:
         raise CalibrationError('max_rms_px debe ser positivo')
-    model = checkerboard_points(columns, rows, square_mm)
-    images = [np.asarray(p, dtype=np.float32).reshape(-1, 1, 2) for p in observations]
-    if any(p.shape[0] != len(model) or not np.isfinite(p).all() for p in images):
+    models = [np.asarray(p, dtype=np.float32).reshape(-1, 3) for p in object_points]
+    images = [np.asarray(p, dtype=np.float32).reshape(-1, 1, 2) for p in image_points]
+    if len(models) != len(images) or any(
+            len(model) < 4 or len(model) != len(image) or not np.isfinite(model).all()
+            or not np.isfinite(image).all() for model, image in zip(models, images)):
         raise CalibrationError('Observaciones incompletas o no finitas')
     width, height = image_size
     if width <= 0 or height <= 0:
@@ -88,24 +91,38 @@ def calibrate_observations(observations: Sequence[np.ndarray], image_size, colum
     scales = np.array([np.ptp(p[:, 0], axis=0).max() for p in images])
     if np.ptp(centers, axis=0).max() < 0.1 and np.ptp(scales) / max(scales.max(), 1) < 0.2:
         raise CalibrationError('Falta diversidad: mover e inclinar el tablero y variar la distancia')
+    if cancel_requested is not None and cancel_requested():
+        raise CalibrationError('Calibración cancelada')
     rms, k, distortion, rvecs, tvecs = cv2.calibrateCamera(
-        [model.copy() for _ in images], images, (int(width), int(height)), None, None)
+        models, images, (int(width), int(height)), None, None)
+    if cancel_requested is not None and cancel_requested():
+        raise CalibrationError('Calibración cancelada')
     if not np.isfinite(rms) or rms > max_rms_px:
         raise CalibrationError(f'Error de reproyección {rms:.3f} px supera {max_rms_px:.3f} px')
     normals = np.array([cv2.Rodrigues(r)[0][:, 2] for r in rvecs])
     cosines = np.clip(normals @ normals.T, -1, 1)
     pose_span = float(np.degrees(np.arccos(cosines.min())))
-    if pose_span < 8:
+    if pose_span < min_normal_span_deg:
         raise CalibrationError('Vistas casi frontales: incluir inclinaciones en varios sentidos')
     errors = []
-    for image, r, t in zip(images, rvecs, tvecs):
+    for model, image, r, t in zip(models, images, rvecs, tvecs):
         projected = cv2.projectPoints(model, r, t, k, distortion)[0]
         errors.append(float(np.sqrt(np.mean(np.sum((projected - image) ** 2, axis=2)))))
-    return CameraCalibration((width, height), k, distortion, float(rms), {
-        'created_utc': datetime.now(timezone.utc).isoformat(), 'pattern': 'chessboard',
-        'inner_corners': [columns, rows], 'square_mm': square_mm, 'views': len(images),
+    calibration = CameraCalibration((width, height), k, distortion, float(rms), {
+        'created_utc': datetime.now(timezone.utc).isoformat(), 'views': len(images),
         'per_view_rms_px': errors, 'normal_span_deg': pose_span,
-        'opencv': cv2.__version__, 'physical_accuracy_verified': False})
+        'opencv': cv2.__version__, 'physical_accuracy_verified': False, **(details or {})})
+    return calibration, rvecs, tvecs
+
+
+def calibrate_observations(observations: Sequence[np.ndarray], image_size, columns=9, rows=6,
+                           square_mm=20.0, min_views=8, max_rms_px=2.0):
+    """Ajedrez: conserva su API y sus comprobaciones, sin guardar archivos."""
+    model = checkerboard_points(columns, rows, square_mm)
+    result, _, _ = calibrate_point_sets([model.copy() for _ in observations], observations, image_size,
+                                        min_views, max_rms_px, details={'pattern': 'chessboard',
+                                        'inner_corners': [columns, rows], 'square_mm': square_mm})
+    return result
 
 
 def calibrate_photos(paths, columns=9, rows=6, square_mm=20.0, min_views=8, max_rms_px=2.0,

@@ -168,6 +168,27 @@ bool steppersEnabled = false;
 String serialBuffer = "";
 
 // ==========================================
+// ESTADO Y ENLACE UART2 CON ESP32_A (CHASIS AGV)
+// ==========================================
+bool agvConnected            = false;
+bool agvIsStopped            = true;
+unsigned long lastAgvHeardMs = 0;
+
+void tellAgv(const String &cmd) {
+#if ENABLE_UART_BRIDGE
+  Serial2.println(cmd);
+#endif
+}
+
+void askAgvStatus() {
+  tellAgv("AGV:STATUS?");
+}
+
+void requestAgvStop() {
+  tellAgv("AGV:STOP");
+}
+
+// ==========================================
 // GESTIÓN DE MEMORIA PERMANENTE (NVS)
 // ==========================================
 
@@ -361,6 +382,9 @@ void holdBaseOnFault(shoulder::Fault fault) {
   if (fault == shoulder::Fault::Divergence) {
     baseFeedback.trip(fault);
   }
+#if ENABLE_UART_BRIDGE
+  Serial2.println("AGV:STOP");
+#endif
 }
 
 void holdHombroOnFault(shoulder::Fault fault) {
@@ -372,6 +396,9 @@ void holdHombroOnFault(shoulder::Fault fault) {
   if (fault == shoulder::Fault::Divergence) {
     hombroFeedback.trip(fault);
   }
+#if ENABLE_UART_BRIDGE
+  Serial2.println("AGV:STOP");
+#endif
 }
 
 // ==========================================
@@ -801,6 +828,25 @@ void processCommand(String &cmd) {
   cmd.trim();
   if (cmd.length() == 0) return;
 
+  // 0a. Respuestas recibidas desde ESP32_A (AGV) a través de UART2
+  if (cmd.startsWith("OK:AGV:") || cmd.startsWith("TEL:AGV:") || cmd.startsWith("ERR:AGV:")) {
+    agvConnected = true;
+    lastAgvHeardMs = millis();
+    if (cmd.indexOf("STOPPED=1") >= 0 || cmd == "OK:AGV:STOP" || cmd == "OK:AGV:STOPPED") {
+      agvIsStopped = true;
+    } else if (cmd.indexOf("STOPPED=0") >= 0) {
+      agvIsStopped = false;
+    }
+    Serial.println(String("[UART2 AGV] ") + cmd);
+    return;
+  }
+
+  // 0b. Comandos o consultas dirigidos al AGV (reenviar a ESP32_A por UART2)
+  if (cmd.startsWith("AGV:") || cmd.startsWith("ASK:AGV:") || cmd == "PING:AGV") {
+    tellAgv(cmd);
+    return;
+  }
+
   // 1. Diagnóstico PING
   if (cmd == "PING") {
     emitLine("PONG");
@@ -986,6 +1032,7 @@ void processCommand(String &cmd) {
     hombroRunStepCount = 0;
 
     setSteppersEnabled(false);
+    tellAgv("AGV:STOP");
     emitLine("OK:STOP");
     return;
   }
@@ -1192,7 +1239,9 @@ void setup() {
 #if ENABLE_UART_BRIDGE
   uartBridgeBuffer.reserve(espnow_proto::kMaxPayload + 16);
   Serial2.begin(UART_BRIDGE_BAUD, SERIAL_8N1, PIN_UART_RX2, PIN_UART_TX2);
-  Serial.println("[UART2] Puente interno RX/TX listo.");
+  Serial.println("[UART2] Puente bidireccional RX16/TX17 con ESP32_A (AGV) listo a 115200 baud.");
+  delay(30);
+  tellAgv("AGV:PING");
 #endif
 
 #if ENABLE_DIRECT_ESPNOW

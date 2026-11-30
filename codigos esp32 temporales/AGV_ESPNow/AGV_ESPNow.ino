@@ -385,6 +385,19 @@ void processAgvOrBridgeLine(String &cmd) {
 
   if (cmd == "AGV:PING") {
     sendToMaster("OK:AGV:PONG");
+    Serial2.println("OK:AGV:PONG");
+    return;
+  }
+
+  if (cmd == "AGV:STATUS?" || cmd == "ASK:AGV:STATUS" || cmd == "AGV:IS_STOPPED?") {
+    bool stopped = (appliedPwm[W_FL] == 0 && appliedPwm[W_FR] == 0 &&
+                    appliedPwm[W_RL] == 0 && appliedPwm[W_RR] == 0 &&
+                    targetPct[W_FL] == 0.0f && targetPct[W_FR] == 0.0f &&
+                    targetPct[W_RL] == 0.0f && targetPct[W_RR] == 0.0f);
+    String resp = "OK:AGV:STATUS:STOPPED=" + String(stopped ? "1" : "0") +
+                  ":VX=" + String(cmdVxPct, 1) + ":VY=" + String(cmdVyPct, 1) + ":W=" + String(cmdWPct, 1);
+    sendToMaster(resp);
+    Serial2.println(resp);
     return;
   }
 
@@ -528,6 +541,54 @@ void setup() {
   lastTelMillis     = millis();
 }
 
+void processCommandFromArm(String &cmd) {
+  cmd.trim();
+  if (cmd.length() == 0) return;
+
+  // 1. Si el brazo solicita parada de emergencia (STOP o AGV:STOP)
+  if (cmd == "STOP" || cmd == "AGV:STOP") {
+    brakeAllWheels();
+    driveObserver.command(0, 0, 0, 0, agv_diagnostics::kManualStop);
+    Serial2.println("OK:AGV:STOPPED");
+    sendToMaster("OK:AGV:STOP");
+    return;
+  }
+
+  // 2. Si el brazo pregunta por el estado del AGV (AGV:STATUS? o ASK:AGV:STATUS o AGV:IS_STOPPED?)
+  if (cmd == "AGV:STATUS?" || cmd == "ASK:AGV:STATUS" || cmd == "AGV:IS_STOPPED?") {
+    bool stopped = (appliedPwm[W_FL] == 0 && appliedPwm[W_FR] == 0 &&
+                    appliedPwm[W_RL] == 0 && appliedPwm[W_RR] == 0 &&
+                    targetPct[W_FL] == 0.0f && targetPct[W_FR] == 0.0f &&
+                    targetPct[W_RL] == 0.0f && targetPct[W_RR] == 0.0f);
+    String resp = "OK:AGV:STATUS:STOPPED=" + String(stopped ? "1" : "0") +
+                  ":VX=" + String(cmdVxPct, 1) + ":VY=" + String(cmdVyPct, 1) + ":W=" + String(cmdWPct, 1);
+    Serial2.println(resp);
+    sendToMaster(resp);
+    return;
+  }
+
+  // 3. Ping desde el brazo hacia el AGV
+  if (cmd == "AGV:PING" || cmd == "PING:AGV") {
+    Serial2.println("OK:AGV:PONG");
+    sendToMaster("OK:AGV:PONG_FROM_ARM");
+    return;
+  }
+
+  // 4. Si el brazo envía un comando de movimiento holonómico o de ruedas al chasis
+  if (cmd.startsWith("AGV:D:") || cmd.startsWith("AGV:CFG:") || cmd == "AGV:RESET_ENC" || cmd.startsWith("AGV:W:")) {
+    processAgvOrBridgeLine(cmd);
+    Serial2.println("OK:AGV:EXEC");
+    return;
+  }
+
+  // 5. Si no es comando para el AGV (es telemetría del brazo TEL:H:... o respuesta OK:..., ENC:..., etc.)
+  // se reenvía a la PC vía ESP-NOW hacia el Maestro
+  uint8_t msgType = cmd.startsWith("TEL:")
+                        ? espnow_proto::kMsgTelLine
+                        : espnow_proto::kMsgRespLine;
+  sendToMaster(cmd, msgType);
+}
+
 void loop() {
   // 1. Procesar paquetes ESP-NOW entrantes desde Maestro_ESPNow
   espnow_proto::Packet pkt;
@@ -553,18 +614,12 @@ void loop() {
     }
   }
 
-  // 3. Puente de vuelta: todo lo que envíe ESP32_B (Brazo) por TX->RX2 va a ESP-NOW
+  // 3. Puente e interlocución bidireccional UART2: procesar comandos del Brazo hacia el AGV o reenviar a ESP-NOW
   while (Serial2.available() > 0) {
     char c = static_cast<char>(Serial2.read());
     if (c == '\n' || c == '\r') {
       if (armUartBuf.length() > 0) {
-        armUartBuf.trim();
-        if (armUartBuf.length() > 0) {
-          uint8_t msgType = armUartBuf.startsWith("TEL:")
-                                ? espnow_proto::kMsgTelLine
-                                : espnow_proto::kMsgRespLine;
-          sendToMaster(armUartBuf, msgType);
-        }
+        processCommandFromArm(armUartBuf);
         armUartBuf = "";
       }
     } else if (armUartBuf.length() < espnow_proto::kMaxPayload - 1) {

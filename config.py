@@ -54,7 +54,7 @@ SERVO_CALIBRATION = {
         # 0° (Giro Izq) -> PWM 0
         # 90° (Centro) -> PWM 90
         # 180° (Giro Der) -> PWM 160 (Límite mecánico)
-        'points': [(0, 0), (90, 90), (180, 160)],
+        'points': [(0, 11), (90, 98), (180, 180)],
         'min_pwm': 0,
         'max_pwm': 180
     },

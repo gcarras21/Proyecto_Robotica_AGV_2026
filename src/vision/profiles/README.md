@@ -148,9 +148,27 @@ de las alturas de los marcadores y del offset del marcador de la pieza al punto 
 
 El usuario confirmó **ID 12**, leído también en la vista previa de Camo con
 `DICT_6X6_250`. Sustituye al 6 que se había reservado antes; la plantilla genérica
-conserva su ID 6. El perfil real mantiene en `null` el lado negro, la altura sobre
-el tablero y la posición/orientación respecto al origen físico del brazo. La interfaz
-puede indicar **detectada · medidas pendientes** sin inventar esas distancias.
+conserva su ID 6. El usuario informó estas medidas del ID12:
+
+| Dato | Valor configurado |
+| --- | --- |
+| Lado negro exterior | 22 mm |
+| Altura de la cara impresa sobre la cartulina | 64 mm |
+| Giro de montaje | 0° aproximado |
+| Desplazamiento X/Y/Z desde el origen del brazo | Pendiente |
+
+Se informó además una separación de 90 mm entre marcador y base, descrita como
+«arriba/adelante» y posiblemente en Y. Se conserva el dato en las notas y se
+mantiene `pose_in_arm_base.xyz_mm=null` hasta aclarar eje y signo. En el modelo,
+**frente con B=0 es +X**, +Y es lateral izquierdo y +Z es vertical. El vector
+guardado va **del origen del brazo al marcador**, no en sentido contrario.
+
+La altura de marcador (64 mm sobre cartulina) es distinta de su desplazamiento
+Z respecto al origen del brazo. El eje del hombro del modelo está 60 mm sobre
+ese origen: si se mide su altura física `h` desde cartulina, el offset Z del
+marcador será `64 - (h - 60)` mm. Esta relación usa el L1 actual del modelo.
+También está pendiente confirmar el montaje fijo y horizontal del impreso.
+La interfaz puede indicar **detectada · medidas pendientes** mientras falten esos datos.
 
 ## Calibrar la lente sin imprimir otro patrón
 

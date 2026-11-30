@@ -311,7 +311,11 @@ def test_vision_panel_remembers_local_preferences_with_camera_off(window):
         assert other._vision_panel.chessboard_group.isHidden()
         assert '455' in other._vision_panel.profile_summary.text()
         assert '2.53' in other._vision_panel.status_labels['calibration'].text()
-        assert all(field.text() == '' for field in other._vision_panel.base_fields.values())
+        fields = other._vision_panel.base_fields
+        assert float(fields['length_mm'].text()) == 22
+        assert float(fields['height_mm'].text()) == 64
+        assert float(fields['yaw_deg'].text()) == 0
+        assert all(fields[name].text() == '' for name in ('x_mm', 'y_mm', 'z_mm'))
     finally:
         other.close()
     window.serial_manager.send_command.assert_not_called()

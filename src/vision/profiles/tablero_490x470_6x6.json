@@ -11,9 +11,9 @@
   "validation_marker_id": 4,
   "base_marker": {
     "id": 12,
-    "length_mm": null,
-    "height_above_reference_mm": null,
-    "pose_in_arm_base": {"xyz_mm": null, "yaw_deg": null}
+    "length_mm": 22.0,
+    "height_above_reference_mm": 64.0,
+    "pose_in_arm_base": {"xyz_mm": null, "yaw_deg": 0.0}
   },
   "target_marker": {
     "id": 11,
@@ -55,9 +55,17 @@
     "calibration_diagnostic": {"validated": false, "rms_px": 2.527, "reference_limit_px": 2.0, "fifth_max_px": 8.569, "fifth_limit_px": 3.0},
     "yaw_heldout_validation": {"training_views": 17, "test_views": 7, "training_rms_px": 1.431, "test_reference_combined_rms_px": 4.947, "test_fifth_max_px": 9.773, "passed": false},
     "target_marker_status": "En la foto de la pieza se detectó ID 11 con DICT_6X6_250, junto a los cinco marcadores del marco. Se configura ese ID real; el perfil general conserva su ID 5 predeterminado",
-    "base_marker_status": "Usuario identifico el ArUco de base como ID12 y se comprobo su lectura en la vista previa de Camo con DICT_6X6_250 el 2026-11-30. Lado negro, altura y transformacion respecto al origen del brazo siguen pendientes",
+    "base_marker_status": "ID12 comprobado en Camo con DICT_6X6_250. Usuario informo lado negro 22 mm, altura de cara impresa 64 mm sobre cartulina y giro aproximado 0 grados. Desplazamiento XYZ respecto al origen del brazo pendiente de aclarar",
+    "base_mount_report": {
+      "distance_mm_reported": 90.0,
+      "user_description": "La base esta 9 cm arriba/adelante del ArUco; el usuario cree que corresponde a Y, con X=0. Eje, signo y desnivel por confirmar",
+      "offsets_confirmed": false,
+      "vector_convention": "pose_in_arm_base.xyz_mm va del origen del brazo al centro del ID12. +X es frente con B=0, +Y lateral izquierdo y +Z vertical arriba",
+      "yaw_status": "0 grados aproximado, declarado por el usuario; confirmar alineacion del patron respecto al frente B=0",
+      "mounting_status": "Confirmar que el marcador permanece fijo respecto al montaje y horizontal cuando gira B"
+    },
     "target_measurements": "Lado negro aproximado 22 mm, confirmado sin margen blanco. Altura de cara impresa 60 mm y altura deseada de punta de garra 40 mm sobre cartulina, informadas por el usuario",
     "grasp_xy_status": "Se supone agarre alineado verticalmente con el centro del marcador: offsets X/Y=0. Si el marcador o el agarre quedan descentrados, medir y corregir esos dos offsets",
-    "pending": "Validar calibración de Camo; verificar offsets del centro 4, lado negro y giro real de los impresos y planitud del marco; tamaño, altura y offset de montaje del marcador 12 cuando se midan"
+    "pending": "Validar calibración de Camo; verificar offsets del centro 4 y planitud del marco; aclarar eje/signo de los 90 mm, altura del origen del brazo y montaje fijo/horizontal del ID12"
   }
 }

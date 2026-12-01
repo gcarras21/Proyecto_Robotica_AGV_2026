@@ -39,6 +39,7 @@ def main():
             (2, "tab2_cinematica_dh.png"),
             (3, "tab3_vision.png"),
             (4, "tab4_agv_arena.png"),
+            (5, "tab5_diag_brazo.png"),
         ]
 
         for _ in range(15):

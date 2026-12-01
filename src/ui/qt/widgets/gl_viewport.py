@@ -16,6 +16,11 @@ from PyQt6.QtGui import QPainter, QColor, QFont
 import OpenGL.GL as gl
 from OpenGL.GLU import gluPerspective, gluLookAt, gluNewQuadric, gluCylinder, gluDisk, gluSphere
 
+from config import (
+    AGV_CHASSIS_LENGTH, AGV_CHASSIS_WIDTH,
+    AGV_GROUND_CLEARANCE, AGV_CHASSIS_HEIGHT, ARM_BASE_Z_OFFSET
+)
+
 
 class GLRobotViewport(QOpenGLWidget):
     camera_changed = pyqtSignal(float, float, float) # distance, yaw, pitch
@@ -321,9 +326,11 @@ class GLRobotViewport(QOpenGLWidget):
         gl.glTranslatef(self.agv_x, self.agv_y, 0.0)
         gl.glRotatef(math.degrees(self.agv_theta), 0.0, 0.0, 1.0)
 
-        # 1. Chasis Box (240 x 180 x 45 mm, elevado a Z=15 mm)
-        l, w, h = 240.0, 180.0, 45.0
-        z_base = 15.0
+        # 1. Chasis Box (240 x 180 x 85 mm, elevado a Z=63 mm desde el suelo -> cubierta en Z=148 mm)
+        l = float(AGV_CHASSIS_LENGTH)
+        w = float(AGV_CHASSIS_WIDTH)
+        h = float(AGV_CHASSIS_HEIGHT)
+        z_base = float(AGV_GROUND_CLEARANCE)
         gl.glPushMatrix()
         gl.glTranslatef(0.0, 0.0, z_base + h / 2.0)
         
@@ -424,13 +431,13 @@ class GLRobotViewport(QOpenGLWidget):
         gl.glEnd()
 
     def _draw_arm(self):
-        """Renderiza el brazo robótico montado sobre la cubierta del AGV (Z=60mm)."""
+        """Renderiza el brazo robótico montado sobre la cubierta del AGV (Z=ARM_BASE_Z_OFFSET=148mm)."""
         if not self.arm_points or len(self.arm_points) < 5:
             return
 
         gl.glPushMatrix()
-        # Marco del AGV
-        gl.glTranslatef(self.agv_x, self.agv_y, 60.0) # Cubierta del chasis
+        # Marco del AGV (63 mm suelo->AGV + 85 mm AGV->base brazo = 148 mm)
+        gl.glTranslatef(self.agv_x, self.agv_y, float(ARM_BASE_Z_OFFSET))
         gl.glRotatef(math.degrees(self.agv_theta), 0.0, 0.0, 1.0)
 
         # 1. Base del Brazo (Turntable NEMA 17)

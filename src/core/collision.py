@@ -1,5 +1,8 @@
 import numpy as np
 
+from config import ARM_BASE_Z_OFFSET
+
+
 def distance_point_to_segment(p, a, b):
     """Calcula la distancia mínima entre un punto p y un segmento de línea a-b."""
     a = np.array(a)
@@ -20,8 +23,9 @@ def distance_point_to_segment(p, a, b):
     return np.linalg.norm(p - projection)
 
 class CollisionEngine:
-    def __init__(self, kinematics):
+    def __init__(self, kinematics, floor_z=None):
         self.kin = kinematics
+        self.floor_z = -float(ARM_BASE_Z_OFFSET) if floor_z is None else float(floor_z)
         self.obstacles = [] # Lista de diccionarios: {'center': [x,y,z], 'radius': r}
         
     def add_obstacle(self, center, radius):
@@ -31,13 +35,13 @@ class CollisionEngine:
         self.obstacles = []
         
     def is_collision(self, s1, s2, s3, s4):
-        """Devuelve True si la configuración choca con algo (el piso o un obstáculo)."""
+        """Devuelve True si la configuración choca con algo (el piso real o un obstáculo)."""
         points = self.kin.forward_kinematics(s1, s2, s3, s4)
         
-        # 1. Colisión con el piso (Z < 0)
-        # Omitimos p[0] porque la base siempre está en 0
+        # 1. Colisión con el piso real (en marco de base del brazo: Z_piso = -ARM_BASE_Z_OFFSET)
+        # Omitimos p[0] porque la base siempre está en Z=0 sobre el AGV
         for p in points[1:]:
-            if p[2] < -5: # Margen pequeño de tolerancia
+            if p[2] < self.floor_z - 5.0: # Margen pequeño de tolerancia
                 return True
                 
         # 2. Colisión con obstáculos esféricos

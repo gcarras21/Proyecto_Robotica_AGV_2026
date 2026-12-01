@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Integrar altura real AGV (63+85=148mm) en FK/IK, colisiones y visor 3D | `config.py`, `src/core/collision.py`, `src/ui/qt/widgets/gl_viewport.py`, `src/ui/qt/main_window.py`, `tests/test_manual_control.py` | 2026-11-30 |
 | Balterris | Sincronizar vision con firmware GPIO4, sensores I2C y nueva calibracion Home; verificar compatibilidad | `src/vision/README.md`, `src/vision/profiles/README.md` | 2026-11-30 |
 | Gabriel | Ajuste I2C AS5600 y pin Gripper a GPIO4 | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-30 |
 | Balterris | Verificar calibracion provisional Camo, montaje y colocacion inicial del rescate | `src/vision/profiles/camera_camo_1280x720_provisional.json`, `src/vision/profiles/tablero_455x477_prueba_provisional.json`, `src/vision/profiles/README.md`, `src/vision/local/camera.json`, `src/vision/local/ui_settings.json`, `src/vision/tests/test_aruco_calibration.py` | 2026-11-30 |

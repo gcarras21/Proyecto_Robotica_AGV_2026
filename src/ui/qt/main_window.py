@@ -327,7 +327,7 @@ class IndustrialPendantWindow(QMainWindow):
         reach = math.ceil(self.kin.L2 + self.kin.L3 + self.kin.L5)
         self.spin_x = self._create_coord_spinbox(-reach, reach, self.target_x, "X:")
         self.spin_y = self._create_coord_spinbox(-reach, reach, self.target_y, "Y:")
-        self.spin_z = self._create_coord_spinbox(-50.0, 450.0, self.target_z, "Z:")
+        self.spin_z = self._create_coord_spinbox(-float(ARM_BASE_Z_OFFSET), 450.0, self.target_z, "Z:")
         self.spin_pitch = self._create_coord_spinbox(-270.0, 90.0, self.target_pitch, "Pitch:")
         self.spin_yaw = self._create_coord_spinbox(0.0, 180.0, self.target_yaw, "Roll:")
 
@@ -337,6 +337,18 @@ class IndustrialPendantWindow(QMainWindow):
         grid_coords.addWidget(QLabel("Pitch (°):"), 1, 2); grid_coords.addWidget(self.spin_pitch, 1, 3)
         grid_coords.addWidget(QLabel("Roll (°):"), 2, 0); grid_coords.addWidget(self.spin_yaw, 2, 1)
         l_ik.addLayout(grid_coords)
+
+        self.chk_z_from_floor = QCheckBox(
+            f"Medir Z desde el suelo (+{int(round(ARM_BASE_Z_OFFSET))} mm: "
+            f"{int(round(AGV_GROUND_CLEARANCE))} AGV + {int(round(AGV_CHASSIS_HEIGHT))} base)"
+        )
+        self.chk_z_from_floor.setToolTip(
+            "Activado: Z (mm) mide altura desde el suelo (Z=0 en el piso).\n"
+            "Desactivado: Z (mm) mide altura desde la base del brazo robótico."
+        )
+        self.chk_z_from_floor.setStyleSheet("font-size: 11px; font-weight: 600; color: #3D2E28;")
+        self.chk_z_from_floor.toggled.connect(self._on_z_reference_toggled)
+        l_ik.addWidget(self.chk_z_from_floor)
 
         # Botones de acción agrupados horizontalmente
         btn_box = QHBoxLayout()
@@ -356,12 +368,29 @@ class IndustrialPendantWindow(QMainWindow):
         btn_box.addWidget(btn_home)
         l_ik.addLayout(btn_box)
 
-        # Hero Metric Display de Pose Actual
-        l_ik.addWidget(QLabel("POSE ACTUAL DEL EFECTOR FINAL:"))
-        self.lbl_math_ee = QLabel(f"X={self.target_x:.1f} | Y={self.target_y:.1f} | Z={self.target_z:.1f} mm\nPitch={self.target_pitch:.1f}° | Roll={self.target_yaw:.1f}°")
+        # Hero Metric Display de Pose Actual (FK en ambos marcos: Base y Suelo)
+        l_ik.addWidget(QLabel("POSE ACTUAL DEL EFECTOR FINAL (FK):"))
+        z_floor_init = self.target_z + float(ARM_BASE_Z_OFFSET)
+        self.lbl_math_ee = QLabel(
+            f"X={self.target_x:.1f} | Y={self.target_y:.1f} mm\n"
+            f"Z_base={self.target_z:.1f} | Z_suelo={z_floor_init:.1f} mm\n"
+            f"Pitch={self.target_pitch:.1f}° | Roll={self.target_yaw:.1f}°"
+        )
         self.lbl_math_ee.setObjectName("hero_metric")
         self.lbl_math_ee.setAlignment(Qt.AlignmentFlag.AlignCenter)
         l_ik.addWidget(self.lbl_math_ee)
+
+        self.lbl_ik_joints = QLabel(
+            f"Ángulos (IK/FK): B={self.servos['B']:.1f}° | H={self.servos['H']:.1f}° | "
+            f"C={self.servos['C']:.1f}° | P={self.servos['P']:.1f}° | Y={self.servos['Y']:.1f}°"
+        )
+        self.lbl_ik_joints.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_ik_joints.setWordWrap(True)
+        self.lbl_ik_joints.setStyleSheet(
+            "font-size: 11px; font-weight: 600; color: #3D2E28; background-color: #F5EBE1; "
+            "border: 1px solid #EBDCD0; border-radius: 6px; padding: 5px;"
+        )
+        l_ik.addWidget(self.lbl_ik_joints)
 
         l_ik.addStretch()
         side_tabs.addTab(tab_ik, "🎯 Cinemática")
@@ -373,6 +402,19 @@ class IndustrialPendantWindow(QMainWindow):
         l_joints = QVBoxLayout(tab_joints)
         l_joints.setContentsMargins(6, 8, 6, 6)
         l_joints.setSpacing(6)
+
+        self.lbl_joints_fk = QLabel(
+            f"FK: X={self.target_x:.1f} | Y={self.target_y:.1f} | "
+            f"Z_base={self.target_z:.1f} | Z_suelo={z_floor_init:.1f} mm | "
+            f"Pitch={self.target_pitch:.1f}°"
+        )
+        self.lbl_joints_fk.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_joints_fk.setWordWrap(True)
+        self.lbl_joints_fk.setStyleSheet(
+            "font-size: 11px; font-weight: bold; color: #C75F41; background-color: #F5EBE1; "
+            "border: 1px solid #EBDCD0; border-radius: 6px; padding: 5px;"
+        )
+        l_joints.addWidget(self.lbl_joints_fk)
 
         self.joint_sliders = {}
         self.joint_labels = {}
@@ -810,10 +852,28 @@ class IndustrialPendantWindow(QMainWindow):
         layout.setSpacing(10)
 
         # Hero Metric Banner de Pose Cartesiana
-        self.hero_math_banner = QLabel("POSE DEL EFECTOR FINAL: X=226.5 mm | Y=0.0 mm | Z=239.1 mm | Pitch=0.0° | Roll=90.0°")
+        z_floor_init = self.target_z + float(ARM_BASE_Z_OFFSET)
+        self.hero_math_banner = QLabel(
+            f"POSE DEL EFECTOR FINAL: X={self.target_x:.1f} mm | Y={self.target_y:.1f} mm | "
+            f"Z_base={self.target_z:.1f} mm | Z_suelo={z_floor_init:.1f} mm | "
+            f"Pitch={self.target_pitch:.1f}° | Roll={self.target_yaw:.1f}°"
+        )
         self.hero_math_banner.setObjectName("hero_metric")
         self.hero_math_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.hero_math_banner)
+
+        lbl_height_ref = QLabel(
+            f"ALTURA FÍSICA AGV + BRAZO: Suelo → Inicio AGV = {AGV_GROUND_CLEARANCE:.1f} mm | "
+            f"Base AGV → Base Brazo = {AGV_CHASSIS_HEIGHT:.1f} mm | "
+            f"Base Brazo sobre Suelo = {ARM_BASE_Z_OFFSET:.1f} mm | "
+            f"Eje Hombro sobre Suelo = {ARM_BASE_Z_OFFSET + self.kin.L1:.1f} mm"
+        )
+        lbl_height_ref.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_height_ref.setStyleSheet(
+            "font-size: 11px; font-weight: 600; color: #3D2E28; background-color: #F5EBE1; "
+            "border: 1px solid #EBDCD0; border-radius: 6px; padding: 6px;"
+        )
+        layout.addWidget(lbl_height_ref)
 
         # Título de tabla
         lbl_tbl = QLabel("PARÁMETROS DENAVIT-HARTENBERG (DH) - ESTÁNDAR INDUSTRIAL")
@@ -1089,14 +1149,33 @@ class IndustrialPendantWindow(QMainWindow):
             self.joint_sliders[key].setValue(int(round(self.servos[key])))
             self.joint_sliders[key].blockSignals(False)
 
+    def _z_reference_offset(self):
+        """Retorna +ARM_BASE_Z_OFFSET (148 mm) si Z se mide desde el suelo, o 0.0 desde la base del brazo."""
+        if hasattr(self, 'chk_z_from_floor') and self.chk_z_from_floor.isChecked():
+            return float(ARM_BASE_Z_OFFSET)
+        return 0.0
+
+    def _on_z_reference_toggled(self, from_floor):
+        """Actualiza rango y valor mostrado de Z al alternar entre Base del Brazo y Suelo."""
+        z_offset = float(ARM_BASE_Z_OFFSET) if from_floor else 0.0
+        self.spin_z.blockSignals(True)
+        if from_floor:
+            self.spin_z.setRange(0.0, 450.0 + float(ARM_BASE_Z_OFFSET))
+        else:
+            self.spin_z.setRange(-float(ARM_BASE_Z_OFFSET), 450.0)
+        _, _, z_base, _ = self.kin.get_ee_pose(*(self.servos[k] for k in ('B', 'H', 'C', 'P', 'Y')))
+        self.spin_z.setValue(z_base + z_offset)
+        self.spin_z.blockSignals(False)
+
     def update_robot_state(self):
         """Calcula cinemática directa y actualiza los viewports 3D."""
         s1, s2, s3, s4, s5, s6 = [self.servos[k] for k in ['B', 'H', 'C', 'P', 'Y', 'G']]
         points = self.kin.forward_kinematics(s1, s2, s3, s4, s5)
         matrices = self.kin.get_dh_matrices(s1, s2, s3, s4, s5)
         x, y, z, pitch = self.kin.get_ee_pose(s1, s2, s3, s4, s5)
+        z_suelo = z + float(ARM_BASE_Z_OFFSET)
 
-        # Actualizar visores 3D en GPU con apertura calibrada (160° Cerrado, 120° Abierto)
+        # Actualizar visores 3D en GPU con apertura calibrada (160° Cerrado, 35° Abierto)
         c_deg = getattr(self, 'gripper_closed_deg', GRIPPER_CLOSED_DEG)
         o_deg = getattr(self, 'gripper_open_deg', GRIPPER_OPEN_DEG)
         if abs(o_deg - c_deg) > 1e-3:
@@ -1111,15 +1190,30 @@ class IndustrialPendantWindow(QMainWindow):
         # Solo actualizamos los SpinBoxes informativos y la etiqueta matemática:
         self.spin_x.blockSignals(True); self.spin_x.setValue(x); self.spin_x.blockSignals(False)
         self.spin_y.blockSignals(True); self.spin_y.setValue(y); self.spin_y.blockSignals(False)
-        self.spin_z.blockSignals(True); self.spin_z.setValue(z); self.spin_z.blockSignals(False)
+        self.spin_z.blockSignals(True); self.spin_z.setValue(z + self._z_reference_offset()); self.spin_z.blockSignals(False)
         self.spin_pitch.blockSignals(True); self.spin_pitch.setValue(pitch); self.spin_pitch.blockSignals(False)
         self.spin_yaw.blockSignals(True); self.spin_yaw.setValue(s5); self.spin_yaw.blockSignals(False)
 
-        ee_text = f"X={x:.1f} | Y={y:.1f} | Z={z:.1f} mm\nPitch={pitch:.1f}° | Roll={s5:.1f}°"
+        ee_text = (
+            f"X={x:.1f} | Y={y:.1f} mm\n"
+            f"Z_base={z:.1f} | Z_suelo={z_suelo:.1f} mm\n"
+            f"Pitch={pitch:.1f}° | Roll={s5:.1f}°"
+        )
         if hasattr(self, 'lbl_math_ee'):
             self.lbl_math_ee.setText(ee_text)
+        if hasattr(self, 'lbl_ik_joints'):
+            self.lbl_ik_joints.setText(
+                f"Ángulos (IK/FK): B={s1:.1f}° | H={s2:.1f}° | C={s3:.1f}° | P={s4:.1f}° | Y={s5:.1f}°"
+            )
+        if hasattr(self, 'lbl_joints_fk'):
+            self.lbl_joints_fk.setText(
+                f"FK: X={x:.1f} | Y={y:.1f} | Z_base={z:.1f} | Z_suelo={z_suelo:.1f} mm | Pitch={pitch:.1f}°"
+            )
         if hasattr(self, 'hero_math_banner'):
-            self.hero_math_banner.setText(f"POSE DEL EFECTOR FINAL: X={x:.1f} mm | Y={y:.1f} mm | Z={z:.1f} mm | Pitch={pitch:.1f}° | Roll={s5:.1f}°")
+            self.hero_math_banner.setText(
+                f"POSE DEL EFECTOR FINAL: X={x:.1f} mm | Y={y:.1f} mm | "
+                f"Z_base={z:.1f} mm | Z_suelo={z_suelo:.1f} mm | Pitch={pitch:.1f}° | Roll={s5:.1f}°"
+            )
 
         # Evaluar riesgo postural
         self.evaluate_posture_risk(s1, s2, s3, s4, s5)
@@ -1155,7 +1249,8 @@ class IndustrialPendantWindow(QMainWindow):
         """Calcula cinemática inversa iterativa para la pose deseada."""
         if self._emergency_stopped:
             return
-        tx, ty, tz = self.spin_x.value(), self.spin_y.value(), self.spin_z.value()
+        tx, ty = self.spin_x.value(), self.spin_y.value()
+        tz = self.spin_z.value() - self._z_reference_offset()
         tp = self.spin_pitch.value()
         s1, s2, s3, s4 = [self.servos[k] for k in ['B', 'H', 'C', 'P']]
 
@@ -1171,7 +1266,8 @@ class IndustrialPendantWindow(QMainWindow):
         """Planea y ejecuta una trayectoria sin colisiones con RRT."""
         if self._emergency_stopped:
             return
-        tx, ty, tz = self.spin_x.value(), self.spin_y.value(), self.spin_z.value()
+        tx, ty = self.spin_x.value(), self.spin_y.value()
+        tz = self.spin_z.value() - self._z_reference_offset()
         tp = self.spin_pitch.value()
         s1, s2, s3, s4 = [self.servos[k] for k in ['B', 'H', 'C', 'P']]
 

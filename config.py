@@ -130,10 +130,12 @@ ARENA_LIMIT_X = (-500.0, 500.0) # Límites en X centrados en (0,0)
 ARENA_LIMIT_Y = (-500.0, 500.0) # Límites en Y centrados en (0,0)
 
 # Chasis AGV & Ruedas Omnidireccionales 60MM-K
-AGV_CHASSIS_LENGTH = 240.0  # Longitud del chasis en mm
-AGV_CHASSIS_WIDTH = 180.0   # Ancho del chasis en mm
-AGV_CHASSIS_HEIGHT = 45.0   # Altura de la base del chasis en mm
-ARM_MOUNT_OFFSET = (0.0, 0.0, 45.0) # Montaje del brazo sobre la cubierta superior
+AGV_CHASSIS_LENGTH = 240.0    # Longitud del chasis en mm
+AGV_CHASSIS_WIDTH = 180.0     # Ancho del chasis en mm
+AGV_GROUND_CLEARANCE = 63.0   # Altura del suelo al inicio/base del chasis AGV en mm
+AGV_CHASSIS_HEIGHT = 85.0     # Altura de la base del AGV a la base del brazo en mm
+ARM_BASE_Z_OFFSET = AGV_GROUND_CLEARANCE + AGV_CHASSIS_HEIGHT  # 148.0 mm (suelo -> base del brazo)
+ARM_MOUNT_OFFSET = (0.0, 0.0, ARM_BASE_Z_OFFSET) # Montaje del brazo sobre la cubierta superior
 
 # Ruedas 60MM-K (4 motores DC controlados por 2x Puentes H TB6612FNG)
 ROVER_WHEEL_RADIUS = 30.0   # Radio de la rueda 60MM-K en mm (Diámetro 60 mm)

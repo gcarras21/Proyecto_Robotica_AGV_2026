@@ -440,11 +440,11 @@ class GLRobotViewport(QOpenGLWidget):
         gl.glTranslatef(self.agv_x, self.agv_y, float(ARM_BASE_Z_OFFSET))
         gl.glRotatef(math.degrees(self.agv_theta), 0.0, 0.0, 1.0)
 
-        # 1. Base del Brazo (Turntable NEMA 17)
+        # 1. Base del Brazo (Torreta NEMA 17: 85 mm sobre cubierta del AGV)
         gl.glColor3f(0.20, 0.17, 0.16)
         gl.glPushMatrix()
         gl.glTranslatef(0.0, 0.0, 0.0)
-        gluCylinder(self.quadric, 38.0, 32.0, 40.0, 24, 2)
+        gluCylinder(self.quadric, 38.0, 32.0, 85.0, 24, 2)
         gluDisk(self.quadric, 0.0, 38.0, 24, 1)
         gl.glPopMatrix()
 

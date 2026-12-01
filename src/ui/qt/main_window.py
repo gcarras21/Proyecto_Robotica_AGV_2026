@@ -329,8 +329,8 @@ class IndustrialPendantWindow(QMainWindow):
         reach = math.ceil(self.kin.L2 + self.kin.L3 + self.kin.L5)
         self.spin_x = self._create_coord_spinbox(-reach, reach, self.target_x, "X:")
         self.spin_y = self._create_coord_spinbox(-reach, reach, self.target_y, "Y:")
-        self.spin_z = self._create_coord_spinbox(-float(ARM_BASE_Z_OFFSET), 450.0, self.target_z, "Z:")
-        self.spin_pitch = self._create_coord_spinbox(-270.0, 90.0, self.target_pitch, "Pitch:")
+        self.spin_z = self._create_coord_spinbox(-float(ARM_BASE_Z_OFFSET), 600.0, self.target_z, "Z:")
+        self.spin_pitch = self._create_coord_spinbox(-270.0, 270.0, self.target_pitch, "Pitch:")
         self.spin_yaw = self._create_coord_spinbox(0.0, 180.0, self.target_yaw, "Roll:")
 
         grid_coords.addWidget(QLabel("X (mm):"), 0, 0); grid_coords.addWidget(self.spin_x, 0, 1)
@@ -1167,9 +1167,9 @@ class IndustrialPendantWindow(QMainWindow):
         z_offset = float(ARM_BASE_Z_OFFSET) if from_floor else 0.0
         self.spin_z.blockSignals(True)
         if from_floor:
-            self.spin_z.setRange(0.0, 450.0 + float(ARM_BASE_Z_OFFSET))
+            self.spin_z.setRange(0.0, 600.0 + float(ARM_BASE_Z_OFFSET))
         else:
-            self.spin_z.setRange(-float(ARM_BASE_Z_OFFSET), 450.0)
+            self.spin_z.setRange(-float(ARM_BASE_Z_OFFSET), 600.0)
         _, _, z_base, _ = self.kin.get_ee_pose(*(self.servos[k] for k in ('B', 'H', 'C', 'P', 'Y')))
         self.spin_z.setValue(z_base + z_offset)
         self.spin_z.blockSignals(False)

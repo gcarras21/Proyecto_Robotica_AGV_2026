@@ -14,8 +14,9 @@ class Kinematics:
     _EPS = 1e-7
 
     def __init__(self):
-        # Medidas físicas reales del brazo en mm (calibradas en banco físico)
-        self.L1 = 60.0   # Altura Base al eje del Hombro NEMA 17
+        # Medidas físicas reales del brazo en mm (verificadas con flexómetro desde la base del AGV)
+        # Base AGV (Frame 0, a 63 mm del suelo) -> Torreta (85 mm) -> Eje Hombro NEMA 17 (+80 mm) = 165 mm
+        self.L1 = 165.0  # Altura Base AGV (Frame 0) al eje del Hombro NEMA 17 (228 mm desde el suelo)
         self.L2_a = 60.0 # Tramo 1 del hombro (eje a vértice 90°)
         self.L2_b = 120.0# Tramo 2 del hombro (vértice 90° a codo)
         self.L2 = math.sqrt(self.L2_a**2 + self.L2_b**2) # Hipotenusa efectiva ~134.164 mm
@@ -36,7 +37,7 @@ class Kinematics:
         q1 = math.radians(s1)
         q2 = math.radians(180.0 - s2)
         theta_forearm = math.radians(180.0 - s2 - s3)
-        theta_pitch = theta_forearm - math.radians(s4)
+        theta_pitch = theta_forearm + math.radians(90.0 - s4)
         q5 = math.radians(s5 - 90.0)
         return q1, q2, theta_forearm, theta_pitch, q5
 
@@ -134,8 +135,8 @@ class Kinematics:
         z_wrist = z_codo + self.L3 * math.sin(theta_forearm)
         p_wrist = [r_wrist * math.cos(q1), r_wrist * math.sin(q1), z_wrist]
         
-        # Punta de Garra (TCP): orientada con el pitch relativo acoplado al antebrazo
-        theta_gripper = theta_forearm - math.radians(s4)
+        # Punta de Garra (TCP): orientada con pitch relativo al antebrazo (P=90° recto, P=0° +90°, P=180° -90°)
+        theta_gripper = theta_forearm + math.radians(90.0 - s4)
         r_ee = r_wrist + self.L5 * math.cos(theta_gripper)
         z_ee = z_wrist + self.L5 * math.sin(theta_gripper)
         p_ee = [r_ee * math.cos(q1), r_ee * math.sin(q1), z_ee]
@@ -155,7 +156,7 @@ class Kinematics:
         r_wrist = r_codo + self.L3 * math.cos(theta_forearm)
         z_wrist = z_codo + self.L3 * math.sin(theta_forearm)
         
-        theta_gripper = theta_forearm - math.radians(s4)
+        theta_gripper = theta_forearm + math.radians(90.0 - s4)
         pitch_deg = math.degrees(theta_gripper)
         r_ee = r_wrist + self.L5 * math.cos(theta_gripper)
         z_ee = z_wrist + self.L5 * math.sin(theta_gripper)
@@ -193,8 +194,8 @@ class Kinematics:
         target = (x, y, z, pitch_deg)
         if not all(math.isfinite(v) for v in target):
             return []
-        min_pitch = 180 - JOINT_LIMITS['H']['max'] - JOINT_LIMITS['C']['max'] - JOINT_LIMITS['P']['max']
-        max_pitch = 180 - JOINT_LIMITS['H']['min'] - JOINT_LIMITS['C']['min'] - JOINT_LIMITS['P']['min']
+        min_pitch = 270 - JOINT_LIMITS['H']['max'] - JOINT_LIMITS['C']['max'] - JOINT_LIMITS['P']['max']
+        max_pitch = 270 - JOINT_LIMITS['H']['min'] - JOINT_LIMITS['C']['min'] - JOINT_LIMITS['P']['min']
         if not (min_pitch - self._EPS <= pitch_deg <= max_pitch + self._EPS):
             return []
         reference = seed if seed is not None else tuple(JOINT_LIMITS[k]['init'] for k in self.JOINT_KEYS)
@@ -227,7 +228,7 @@ class Kinematics:
                 for base in bases:
                     for h in self._equivalent_angles(shoulder, 'H'):
                         for elbow in self._equivalent_angles(180 - h - forearm_deg, 'C'):
-                            wrist = (180 - h - elbow) - pitch_deg
+                            wrist = (180 - h - elbow) + 90 - pitch_deg
                             raw = (base, h, elbow, wrist)
                             if not all(JOINT_LIMITS[k]['min'] - self._EPS <= v <= JOINT_LIMITS[k]['max'] + self._EPS
                                        for k, v in zip(self.JOINT_KEYS, raw)):

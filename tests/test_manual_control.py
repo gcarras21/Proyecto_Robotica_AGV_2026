@@ -101,10 +101,10 @@ def test_small_joystick_steps_survive_slider_quantization(window):
 
 
 def test_wrist_and_presets_resynchronize_following_jog(window):
-    window.on_arm_wrist_cmd(-2, 3)
-    assert window.servos['P'] == 88
+    window.on_arm_wrist_cmd(2, 3)
+    assert window.servos['P'] == 2
     assert window.servos['Y'] == 93
-    assert window.target_pitch == pytest.approx(2)
+    assert window.target_pitch == pytest.approx(88)
     window.set_preset_pose(45, 60, 60)
     target = window.kin.get_ee_pose(0, 45, 60, 60)
     assert window.target_x == pytest.approx(target[0])
@@ -366,10 +366,10 @@ def test_signed_base_slider_still_moves_both_sides(window):
     assert (slider.minimum(),slider.maximum()) == (-180,180)
     slider.setValue(-90)
     assert window.servos['B'] == -90
-    assert window.viewport_main.points[-1][1] == pytest.approx(-230)
+    assert window.viewport_main.points[-1][1] == pytest.approx(-120)
     slider.setValue(90)
     assert window.servos['B'] == 90
-    assert window.viewport_main.points[-1][1] == pytest.approx(230)
+    assert window.viewport_main.points[-1][1] == pytest.approx(120)
 
 
 def feed_shoulder(window, *lines):
@@ -640,14 +640,14 @@ def test_fk_ik_floor_z_reference_and_collision_floor(window):
     assert AGV_CHASSIS_HEIGHT == pytest.approx(85.0)
     assert ARM_BASE_Z_OFFSET == pytest.approx(148.0)
 
-    # En Home (B=0, H=90, C=0, P=90): Z_base = 242 mm, Z_suelo = 390 mm
-    assert window.spin_z.value() == pytest.approx(242.0, abs=0.1)
-    assert "Z_suelo=390.0" in window.lbl_math_ee.text()
-    assert "Z_suelo=390.0" in window.lbl_joints_fk.text()
+    # En Home (B=0, H=90, C=0, P=0): Z_base = 352 mm, Z_suelo = 500 mm
+    assert window.spin_z.value() == pytest.approx(352.0, abs=0.1)
+    assert "Z_suelo=500.0" in window.lbl_math_ee.text()
+    assert "Z_suelo=500.0" in window.lbl_joints_fk.text()
 
     # Activar referencia desde el suelo (+148 mm)
     window.chk_z_from_floor.setChecked(True)
-    assert window.spin_z.value() == pytest.approx(390.0, abs=0.1)
+    assert window.spin_z.value() == pytest.approx(500.0, abs=0.1)
 
     # 1) Cinemática Directa: mover ángulos y leer coordenadas desde el suelo
     target_angles = (30.0, 75.0, 60.0, 45.0)

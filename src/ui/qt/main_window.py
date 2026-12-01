@@ -98,11 +98,11 @@ class IndustrialPendantWindow(QMainWindow):
         self.gripper_closed_deg = float(GRIPPER_CLOSED_DEG)
         self.gripper_open_deg = float(GRIPPER_OPEN_DEG)
         self.servos = {
-            'B': 0,
-            'H': 90,
-            'C': 0,
-            'P': 90,
-            'Y': 90,
+            'B': float(JOINT_LIMITS['B']['init']),
+            'H': float(JOINT_LIMITS['H']['init']),
+            'C': float(JOINT_LIMITS['C']['init']),
+            'P': float(JOINT_LIMITS['P']['init']),
+            'Y': float(JOINT_LIMITS['Y']['init']),
             'G': self.gripper_closed_deg
         }
 
@@ -423,7 +423,7 @@ class IndustrialPendantWindow(QMainWindow):
             ('B', 'Base', -180, 180, 0),
             ('H', 'Hombro', 0, 180, 90),
             ('C', 'Codo', 0, 180, 0),
-            ('P', 'Pitch', 0, 180, 90),
+            ('P', 'Pitch', 0, 180, int(JOINT_LIMITS['P']['init'])),
             ('Y', 'Roll', 0, 180, 90),
             ('G', 'Garra', 0, 180, int(self.gripper_closed_deg))
         ]

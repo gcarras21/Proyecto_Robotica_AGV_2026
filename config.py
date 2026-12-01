@@ -20,7 +20,7 @@ JOINT_LIMITS = {
     'B': {'min': -180, 'max': 180, 'init': 0},
     'H': {'min': 0, 'max': 180, 'init': 90},
     'C': {'min': 0, 'max': 180, 'init': 0},   # Codo (0° = vertical arriba según Foto 1 y calibración)
-    'P': {'min': 0, 'max': 180, 'init': 90},  # Pitch (90° = horizontal al frente según Foto 4, 0° = arriba según Foto 5)
+    'P': {'min': 0, 'max': 180, 'init': 0},   # Pitch (0° = arriba en Home, 90° = horizontal al frente, 180° = abajo)
     'Y': {'min': 0, 'max': 180, 'init': 90},  # Roll axial de muñeca (0° izq, 90° centro, 180° der)
     'G': {'min': 0, 'max': 180, 'init': int(round(GRIPPER_CLOSED_DEG))}  # Gripper (160° cerrado, 35° abierto según calibración)
 }

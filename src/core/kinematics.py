@@ -35,7 +35,7 @@ class Kinematics:
         """
         q1 = math.radians(s1)
         q2 = math.radians(180.0 - s2)
-        theta_forearm = math.radians(90.0 - s3)
+        theta_forearm = math.radians(180.0 - s2 - s3)
         theta_pitch = theta_forearm - math.radians(s4)
         q5 = math.radians(s5 - 90.0)
         return q1, q2, theta_forearm, theta_pitch, q5
@@ -128,8 +128,8 @@ class Kinematics:
         z_codo = self.L1 + self.L2 * math.sin(theta_sc)
         p_codo = [r_codo * math.cos(q1), r_codo * math.sin(q1), z_codo]
         
-        # Antebrazo: Codo a Muñeca esférica (s3=0° es vertical arriba, 90° recto horizontal, 180° abajo)
-        theta_forearm = math.radians(90.0 - s3)
+        # Antebrazo: Codo acoplado físicamente al hombro (en H=90°: C=0° arriba, 90° recto, 180° abajo)
+        theta_forearm = math.radians(180.0 - s2 - s3)
         r_wrist = r_codo + self.L3 * math.cos(theta_forearm)
         z_wrist = z_codo + self.L3 * math.sin(theta_forearm)
         p_wrist = [r_wrist * math.cos(q1), r_wrist * math.sin(q1), z_wrist]
@@ -151,7 +151,7 @@ class Kinematics:
         r_codo = self.L2 * math.cos(theta_sc)
         z_codo = self.L1 + self.L2 * math.sin(theta_sc)
         
-        theta_forearm = math.radians(90.0 - s3)
+        theta_forearm = math.radians(180.0 - s2 - s3)
         r_wrist = r_codo + self.L3 * math.cos(theta_forearm)
         z_wrist = z_codo + self.L3 * math.sin(theta_forearm)
         
@@ -193,8 +193,9 @@ class Kinematics:
         target = (x, y, z, pitch_deg)
         if not all(math.isfinite(v) for v in target):
             return []
-        if not (90 - JOINT_LIMITS['C']['max'] - JOINT_LIMITS['P']['max'] - self._EPS
-                <= pitch_deg <= 90 - JOINT_LIMITS['C']['min'] - JOINT_LIMITS['P']['min'] + self._EPS):
+        min_pitch = 180 - JOINT_LIMITS['H']['max'] - JOINT_LIMITS['C']['max'] - JOINT_LIMITS['P']['max']
+        max_pitch = 180 - JOINT_LIMITS['H']['min'] - JOINT_LIMITS['C']['min'] - JOINT_LIMITS['P']['min']
+        if not (min_pitch - self._EPS <= pitch_deg <= max_pitch + self._EPS):
             return []
         reference = seed if seed is not None else tuple(JOINT_LIMITS[k]['init'] for k in self.JOINT_KEYS)
         if not self.valid_joint_angles(reference):
@@ -222,18 +223,19 @@ class Kinematics:
                 theta = phi + sign * gamma
                 shoulder = 180 - math.degrees(theta + self.phi0)
                 forearm = math.atan2(dz - self.L2 * math.sin(theta), dr - self.L2 * math.cos(theta))
-                elbow = 90 - math.degrees(forearm)
-                wrist = math.degrees(forearm) - pitch_deg
+                forearm_deg = math.degrees(forearm)
                 for base in bases:
                     for h in self._equivalent_angles(shoulder, 'H'):
-                        raw = (base, h, elbow, wrist)
-                        if not all(JOINT_LIMITS[k]['min'] - self._EPS <= v <= JOINT_LIMITS[k]['max'] + self._EPS
-                                   for k, v in zip(self.JOINT_KEYS, raw)):
-                            continue
-                        candidate = tuple(max(JOINT_LIMITS[k]['min'], min(JOINT_LIMITS[k]['max'], v))
-                                          for k, v in zip(self.JOINT_KEYS, raw))
-                        if self.solution_within_tolerance(candidate, target, 1e-5, 1e-5):
-                            solutions.append(candidate)
+                        for elbow in self._equivalent_angles(180 - h - forearm_deg, 'C'):
+                            wrist = (180 - h - elbow) - pitch_deg
+                            raw = (base, h, elbow, wrist)
+                            if not all(JOINT_LIMITS[k]['min'] - self._EPS <= v <= JOINT_LIMITS[k]['max'] + self._EPS
+                                       for k, v in zip(self.JOINT_KEYS, raw)):
+                                continue
+                            candidate = tuple(max(JOINT_LIMITS[k]['min'], min(JOINT_LIMITS[k]['max'], v))
+                                              for k, v in zip(self.JOINT_KEYS, raw))
+                            if self.solution_within_tolerance(candidate, target, 1e-5, 1e-5):
+                                solutions.append(candidate)
         return solutions
 
     def inverse_kinematics(self, x, y, z, pitch_deg, seed=None):

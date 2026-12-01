@@ -20,7 +20,7 @@ JOINT_LIMITS = {
     'B': {'min': -180, 'max': 180, 'init': 0},
     'H': {'min': 0, 'max': 180, 'init': 90},
     'C': {'min': 0, 'max': 180, 'init': 0},   # Codo (0° = vertical arriba según Foto 1 y calibración)
-    'P': {'min': 0, 'max': 180, 'init': 0},   # Pitch (0° = arriba en Home, 90° = horizontal al frente, 180° = abajo)
+    'P': {'min': 0, 'max': 180, 'init': 90},  # Pitch (90° = horizontal al frente según Foto 4, 0° = arriba según Foto 5)
     'Y': {'min': 0, 'max': 180, 'init': 90},  # Roll axial de muñeca (0° izq, 90° centro, 180° der)
     'G': {'min': 0, 'max': 180, 'init': int(round(GRIPPER_CLOSED_DEG))}  # Gripper (160° cerrado, 35° abierto según calibración)
 }
@@ -132,9 +132,9 @@ ARENA_LIMIT_Y = (-500.0, 500.0) # Límites en Y centrados en (0,0)
 # Chasis AGV & Ruedas Omnidireccionales 60MM-K
 AGV_CHASSIS_LENGTH = 240.0    # Longitud del chasis en mm
 AGV_CHASSIS_WIDTH = 180.0     # Ancho del chasis en mm
-AGV_GROUND_CLEARANCE = 63.0   # Altura del suelo al inicio/base del chasis AGV en mm
-AGV_CHASSIS_HEIGHT = 85.0     # Altura de la base del AGV a la base del brazo en mm
-ARM_BASE_Z_OFFSET = AGV_GROUND_CLEARANCE + AGV_CHASSIS_HEIGHT  # 148.0 mm (suelo -> base del brazo)
+AGV_GROUND_CLEARANCE = 63.0   # Altura del suelo a la base del AGV (Frame 0) en mm
+AGV_CHASSIS_HEIGHT = 48.0     # Altura visual del chasis AGV en el visor 3D (de Z=15 a Z=63 mm)
+ARM_BASE_Z_OFFSET = AGV_GROUND_CLEARANCE  # 63.0 mm (suelo -> base del AGV / Frame 0)
 ARM_MOUNT_OFFSET = (0.0, 0.0, ARM_BASE_Z_OFFSET) # Montaje del brazo sobre la cubierta superior
 
 # Ruedas 60MM-K (4 motores DC controlados por 2x Puentes H TB6612FNG)

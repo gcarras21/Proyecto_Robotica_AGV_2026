@@ -78,7 +78,7 @@ def test_dls_fallback_must_satisfy_both_tolerances(kin, monkeypatch):
 
 
 def test_submillimeter_jog_preserves_pitch_and_accumulates(kin):
-    angles = (0, 45, 60, 60)
+    angles = (0, 90, 20, 70)
     origin = kin.get_ee_pose(*angles)
     for i in range(40):
         solution = kin.inverse_kinematics_jog(angles, 0.05, 0, 0)

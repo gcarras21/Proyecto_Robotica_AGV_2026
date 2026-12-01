@@ -326,11 +326,11 @@ class GLRobotViewport(QOpenGLWidget):
         gl.glTranslatef(self.agv_x, self.agv_y, 0.0)
         gl.glRotatef(math.degrees(self.agv_theta), 0.0, 0.0, 1.0)
 
-        # 1. Chasis Box (240 x 180 x 85 mm, elevado a Z=63 mm desde el suelo -> cubierta en Z=148 mm)
+        # 1. Chasis Box (240 x 180 x 48 mm, de Z=15 mm a cubierta superior en Z=63 mm)
         l = float(AGV_CHASSIS_LENGTH)
         w = float(AGV_CHASSIS_WIDTH)
         h = float(AGV_CHASSIS_HEIGHT)
-        z_base = float(AGV_GROUND_CLEARANCE)
+        z_base = float(ARM_BASE_Z_OFFSET) - h
         gl.glPushMatrix()
         gl.glTranslatef(0.0, 0.0, z_base + h / 2.0)
         

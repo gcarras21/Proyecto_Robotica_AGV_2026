@@ -341,8 +341,7 @@ class IndustrialPendantWindow(QMainWindow):
         l_ik.addLayout(grid_coords)
 
         self.chk_z_from_floor = QCheckBox(
-            f"Medir Z desde el suelo (+{int(round(ARM_BASE_Z_OFFSET))} mm: "
-            f"{int(round(AGV_GROUND_CLEARANCE))} AGV + {int(round(AGV_CHASSIS_HEIGHT))} base)"
+            f"Medir Z desde el suelo (+{int(round(ARM_BASE_Z_OFFSET))} mm: suelo → base AGV)"
         )
         self.chk_z_from_floor.setToolTip(
             "Activado: Z (mm) mide altura desde el suelo (Z=0 en el piso).\n"
@@ -872,9 +871,8 @@ class IndustrialPendantWindow(QMainWindow):
         layout.addWidget(self.hero_math_banner)
 
         lbl_height_ref = QLabel(
-            f"ALTURA FÍSICA AGV + BRAZO: Suelo → Inicio AGV = {AGV_GROUND_CLEARANCE:.1f} mm | "
-            f"Base AGV → Base Brazo = {AGV_CHASSIS_HEIGHT:.1f} mm | "
-            f"Base Brazo sobre Suelo = {ARM_BASE_Z_OFFSET:.1f} mm | "
+            f"ALTURA FÍSICA AGV + BRAZO: Suelo → Base AGV (Frame 0) = {ARM_BASE_Z_OFFSET:.1f} mm | "
+            f"Eje Hombro sobre Base AGV = {self.kin.L1:.1f} mm | "
             f"Eje Hombro sobre Suelo = {ARM_BASE_Z_OFFSET + self.kin.L1:.1f} mm"
         )
         lbl_height_ref.setAlignment(Qt.AlignmentFlag.AlignCenter)

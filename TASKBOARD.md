@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Acoplar codo al angulo real del hombro (180-H-C), fijar altura base 63mm y restaurar Pitch init 90 | `config.py`, `src/core/kinematics.py`, `src/ui/qt/main_window.py`, `src/ui/qt/widgets/gl_viewport.py`, `tests/test_manual_control.py` | 2026-11-30 |
 | Gabriel | Ajustar Pitch inicial a 0 grados (viendo hacia arriba) en simulacion y Home | `config.py`, `src/ui/qt/main_window.py`, `tests/test_manual_control.py` | 2026-11-30 |
 | Gabriel | Activar ESP-NOW directo en Brazo y apagar puente UART2 tras retiro de ESP32 AGV | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-30 |
 | Gabriel | Ajustar ancho panel lateral, botones y pestañas para evitar recorte visual en UI Qt | `src/ui/qt/main_window.py` | 2026-11-30 |

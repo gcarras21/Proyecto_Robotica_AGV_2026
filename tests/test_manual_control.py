@@ -91,20 +91,20 @@ def test_unreachable_orientation_sends_no_motor_command(window):
 
 
 def test_small_joystick_steps_survive_slider_quantization(window):
-    window._apply_joint_values(dict(zip(('B','H','C','P'), (0,45,60,60))))
+    window._apply_joint_values(dict(zip(('B','H','C','P'), (0,90,20,70))))
     origin = window.target_x
     for _ in range(30):
         window.on_arm_cartesian_cmd(0.05, 0, 0)
     assert window.target_x == pytest.approx(origin + 1.5, abs=1e-5)
-    assert window.target_pitch == pytest.approx(-30, abs=1e-5)
+    assert window.target_pitch == pytest.approx(0, abs=1e-5)
     assert window.servos['H'] != int(window.servos['H'])
 
 
 def test_wrist_and_presets_resynchronize_following_jog(window):
-    window.on_arm_wrist_cmd(2, 3)
-    assert window.servos['P'] == 2
+    window.on_arm_wrist_cmd(-2, 3)
+    assert window.servos['P'] == 88
     assert window.servos['Y'] == 93
-    assert window.target_pitch == pytest.approx(88)
+    assert window.target_pitch == pytest.approx(2)
     window.set_preset_pose(45, 60, 60)
     target = window.kin.get_ee_pose(0, 45, 60, 60)
     assert window.target_x == pytest.approx(target[0])
@@ -332,7 +332,7 @@ def test_rrt_button_uses_requested_roll(window, monkeypatch):
     while window._trajectory_path:
         window._advance_trajectory()
     assert window.servos['Y'] == 130
-    assert window.target_pitch == pytest.approx(-30, abs=1e-5)
+    assert window.target_pitch == pytest.approx(target[3], abs=1e-5)
 
 
 def test_legacy_driver_error_keeps_polling(legacy):
@@ -366,10 +366,10 @@ def test_signed_base_slider_still_moves_both_sides(window):
     assert (slider.minimum(),slider.maximum()) == (-180,180)
     slider.setValue(-90)
     assert window.servos['B'] == -90
-    assert window.viewport_main.points[-1][1] == pytest.approx(-120)
+    assert window.viewport_main.points[-1][1] == pytest.approx(-230)
     slider.setValue(90)
     assert window.servos['B'] == 90
-    assert window.viewport_main.points[-1][1] == pytest.approx(120)
+    assert window.viewport_main.points[-1][1] == pytest.approx(230)
 
 
 def feed_shoulder(window, *lines):
@@ -634,20 +634,19 @@ def test_gripper_jog_continuous_control_l1_r1(window, pad):
 
 
 def test_fk_ik_floor_z_reference_and_collision_floor(window):
-    from config import AGV_GROUND_CLEARANCE, AGV_CHASSIS_HEIGHT, ARM_BASE_Z_OFFSET
+    from config import AGV_GROUND_CLEARANCE, ARM_BASE_Z_OFFSET
 
     assert AGV_GROUND_CLEARANCE == pytest.approx(63.0)
-    assert AGV_CHASSIS_HEIGHT == pytest.approx(85.0)
-    assert ARM_BASE_Z_OFFSET == pytest.approx(148.0)
+    assert ARM_BASE_Z_OFFSET == pytest.approx(63.0)
 
-    # En Home (B=0, H=90, C=0, P=0): Z_base = 352 mm, Z_suelo = 500 mm
-    assert window.spin_z.value() == pytest.approx(352.0, abs=0.1)
-    assert "Z_suelo=500.0" in window.lbl_math_ee.text()
-    assert "Z_suelo=500.0" in window.lbl_joints_fk.text()
+    # En Home (B=0, H=90, C=0, P=90): Z_base = 242 mm, Z_suelo = 305 mm
+    assert window.spin_z.value() == pytest.approx(242.0, abs=0.1)
+    assert "Z_suelo=305.0" in window.lbl_math_ee.text()
+    assert "Z_suelo=305.0" in window.lbl_joints_fk.text()
 
-    # Activar referencia desde el suelo (+148 mm)
+    # Activar referencia desde el suelo (+63 mm)
     window.chk_z_from_floor.setChecked(True)
-    assert window.spin_z.value() == pytest.approx(500.0, abs=0.1)
+    assert window.spin_z.value() == pytest.approx(305.0, abs=0.1)
 
     # 1) Cinemática Directa: mover ángulos y leer coordenadas desde el suelo
     target_angles = (30.0, 75.0, 60.0, 45.0)
@@ -655,7 +654,7 @@ def test_fk_ik_floor_z_reference_and_collision_floor(window):
     x_fk, y_fk, z_base_fk, pitch_fk = window.kin.get_ee_pose(*target_angles)
     assert window.spin_x.value() == pytest.approx(x_fk, abs=0.1)
     assert window.spin_y.value() == pytest.approx(y_fk, abs=0.1)
-    assert window.spin_z.value() == pytest.approx(z_base_fk + 148.0, abs=0.1)
+    assert window.spin_z.value() == pytest.approx(z_base_fk + 63.0, abs=0.1)
     assert window.spin_pitch.value() == pytest.approx(pitch_fk, abs=0.1)
 
     # 2) Cinemática Inversa: volver a Home y regresar exactamente por coordenadas desde el suelo
@@ -664,18 +663,15 @@ def test_fk_ik_floor_z_reference_and_collision_floor(window):
     assert window.servos['B'] == pytest.approx(0.0)
     set_request(window, saved, roll=105)
     window.execute_direct_ik()
-    # Verificar que FK de la solución IK alcanza la coordenada exacta desde el suelo (puede elegir la rama codo arriba/abajo más cercana a Home)
     res_pose = window.kin.get_ee_pose(*(window.servos[k] for k in ('B', 'H', 'C', 'P')))
-    assert math.dist((res_pose[0], res_pose[1], res_pose[2] + 148.0), saved[:3]) < 0.2
+    assert math.dist((res_pose[0], res_pose[1], res_pose[2] + 63.0), saved[:3]) < 0.2
     assert res_pose[3] == pytest.approx(saved[3], abs=0.1)
     assert window.servos['B'] == pytest.approx(30.0, abs=0.2)
     assert window.servos['Y'] == pytest.approx(105.0)
 
-    # 3) Colisiones: el piso real está a Z_base = -148 mm (Z_suelo = 0 mm)
-    assert window.col.floor_z == pytest.approx(-148.0)
-    # Postura debajo de la base del brazo (Z_base = -2.4 mm -> Z_suelo = +145.6 mm): NO colisiona con el suelo
-    assert not window.col.is_collision(-30, 110, 90, 45)
-    # Postura que atraviesa el suelo real (Z_base = -174.6 mm -> Z_suelo = -26.6 mm): SÍ colisiona
+    # 3) Colisiones: el piso real está a Z_base = -63 mm (Z_suelo = 0 mm)
+    assert window.col.floor_z == pytest.approx(-63.0)
+    assert not window.col.is_collision(0, 90, 180, 90)
     assert window.col.is_collision(0, 130, 140, 40)
 
     # Regresar a referencia base del brazo

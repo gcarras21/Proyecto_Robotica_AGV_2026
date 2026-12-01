@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Ajustar ancho panel lateral, botones y pestañas para evitar recorte visual en UI Qt | `src/ui/qt/main_window.py` | 2026-11-30 |
 | Gabriel | Integrar altura real AGV (63+85=148mm) en FK/IK, colisiones y visor 3D | `config.py`, `src/core/collision.py`, `src/ui/qt/widgets/gl_viewport.py`, `src/ui/qt/main_window.py`, `tests/test_manual_control.py` | 2026-11-30 |
 | Balterris | Sincronizar vision con firmware GPIO4, sensores I2C y nueva calibracion Home; verificar compatibilidad | `src/vision/README.md`, `src/vision/profiles/README.md` | 2026-11-30 |
 | Gabriel | Ajuste I2C AS5600 y pin Gripper a GPIO4 | `codigos esp32 temporales/Pruebas_Brazo/Pruebas_Brazo.ino` | 2026-11-30 |

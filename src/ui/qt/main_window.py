@@ -193,7 +193,8 @@ class IndustrialPendantWindow(QMainWindow):
 
         # Panel Izquierdo: Controles de Articulaciones y Cinemática Inversa
         left_panel = self._create_left_control_panel()
-        left_panel.setFixedWidth(340)
+        left_panel.setMinimumWidth(365)
+        left_panel.setMaximumWidth(520)
         splitter.addWidget(left_panel)
 
         # Panel Derecho: Pestañas Principales (3D GPU, Mandos, Matemáticas, Visión, AGV)
@@ -202,6 +203,7 @@ class IndustrialPendantWindow(QMainWindow):
 
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
+        splitter.setSizes([385, 920])
         main_layout.addWidget(splitter)
 
     # =========================================================================
@@ -404,9 +406,8 @@ class IndustrialPendantWindow(QMainWindow):
         l_joints.setSpacing(6)
 
         self.lbl_joints_fk = QLabel(
-            f"FK: X={self.target_x:.1f} | Y={self.target_y:.1f} | "
-            f"Z_base={self.target_z:.1f} | Z_suelo={z_floor_init:.1f} mm | "
-            f"Pitch={self.target_pitch:.1f}°"
+            f"FK: X={self.target_x:.1f} | Y={self.target_y:.1f} mm\n"
+            f"Z_base={self.target_z:.1f} | Z_suelo={z_floor_init:.1f} mm | Pitch={self.target_pitch:.1f}°"
         )
         self.lbl_joints_fk.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_joints_fk.setWordWrap(True)
@@ -429,21 +430,22 @@ class IndustrialPendantWindow(QMainWindow):
 
         for k, name, min_val, max_val, default_val in joint_configs:
             h_row = QHBoxLayout()
-            h_row.setSpacing(6)
+            h_row.setSpacing(4)
             lbl = QLabel(f"{name}:")
-            lbl.setFixedWidth(65)
+            lbl.setFixedWidth(52)
             lbl.setStyleSheet("font-weight: 600; color: #3D2E28;")
 
             slider = QSlider(Qt.Orientation.Horizontal)
             slider.setRange(min_val, max_val)
             slider.setValue(default_val)
+            slider.setMinimumWidth(110)
 
             if k == 'Y':
                 lbl.setToolTip("Muñeca Roll: 0° Izquierda | 90° Centro | 180° Derecha")
                 slider.setToolTip("Muñeca Roll: 0° Izquierda | 90° Centro Nivelado | 180° Derecha")
 
             val_lbl = QLabel(f"{default_val}°")
-            val_lbl.setFixedWidth(50)
+            val_lbl.setFixedWidth(44)
             val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             val_lbl.setObjectName("joint_val_badge")
 
@@ -460,12 +462,14 @@ class IndustrialPendantWindow(QMainWindow):
         # Acciones rápidas de articulación
         h_j_actions = QHBoxLayout()
         h_j_actions.setSpacing(4)
-        btn_j_home = QPushButton("🏠 Volver a Home")
+        btn_j_home = QPushButton("🏠 Home")
+        btn_j_home.setStyleSheet("font-size: 11px; padding: 5px 6px;")
         btn_j_home.clicked.connect(self.go_home)
         h_j_actions.addWidget(btn_j_home)
 
         btn_j_gripper = QPushButton("✊ Alternar Garra")
         btn_j_gripper.setObjectName("btn_accent")
+        btn_j_gripper.setStyleSheet("font-size: 11px; padding: 5px 6px;")
         btn_j_gripper.clicked.connect(self.toggle_gripper)
         h_j_actions.addWidget(btn_j_gripper)
         l_joints.addLayout(h_j_actions)
@@ -475,13 +479,13 @@ class IndustrialPendantWindow(QMainWindow):
         h_presets.setSpacing(4)
         btn_pose_ext = QPushButton("📏 Recto Extendido")
         btn_pose_ext.setToolTip("H:90°, C:90°, P:0° (Garra alineada con el antebrazo)")
-        btn_pose_ext.setStyleSheet("font-size: 10px; padding: 3px 6px;")
+        btn_pose_ext.setStyleSheet("font-size: 10px; padding: 4px 6px;")
         btn_pose_ext.clicked.connect(lambda: self.set_preset_pose(90, 90, 0))
         h_presets.addWidget(btn_pose_ext)
 
         btn_pose_down = QPushButton("📐 Escuadra Abajo")
         btn_pose_down.setToolTip("H:90°, C:180° (Abajo a la mesa), P:90°")
-        btn_pose_down.setStyleSheet("font-size: 10px; padding: 3px 6px;")
+        btn_pose_down.setStyleSheet("font-size: 10px; padding: 4px 6px;")
         btn_pose_down.clicked.connect(lambda: self.set_preset_pose(90, 180, 90))
         h_presets.addWidget(btn_pose_down)
         l_joints.addLayout(h_presets)
@@ -500,8 +504,9 @@ class IndustrialPendantWindow(QMainWindow):
         l_calib.addWidget(self.lbl_as5600_status)
 
         # Botón para Energizar / Desenergizar Steppers (mover con la mano)
-        self.btn_stepper_power = QPushButton("⚡ Desenergizar (Mover con la mano)")
+        self.btn_stepper_power = QPushButton("⚡ Desenergizar (Mover a mano)")
         self.btn_stepper_power.setObjectName("btn_chip")
+        self.btn_stepper_power.setStyleSheet("font-size: 11px; padding: 5px 6px;")
         self.btn_stepper_power.clicked.connect(self.toggle_steppers_power)
         l_calib.addWidget(self.btn_stepper_power)
 
@@ -512,18 +517,18 @@ class IndustrialPendantWindow(QMainWindow):
 
         h_jog = QHBoxLayout()
         h_jog.setSpacing(4)
-        btn_m10 = QPushButton("<< -10°"); btn_m10.clicked.connect(lambda: self.jog_hombro_deg(-10.0))
-        btn_m1  = QPushButton("< -1°");   btn_m1.clicked.connect(lambda: self.jog_hombro_deg(-1.0))
-        btn_p1  = QPushButton("+1° >");   btn_p1.clicked.connect(lambda: self.jog_hombro_deg(1.0))
-        btn_p10 = QPushButton("+10° >>"); btn_p10.clicked.connect(lambda: self.jog_hombro_deg(10.0))
+        btn_m10 = QPushButton("-10°"); btn_m10.clicked.connect(lambda: self.jog_hombro_deg(-10.0))
+        btn_m1  = QPushButton("-1°");  btn_m1.clicked.connect(lambda: self.jog_hombro_deg(-1.0))
+        btn_p1  = QPushButton("+1°");  btn_p1.clicked.connect(lambda: self.jog_hombro_deg(1.0))
+        btn_p10 = QPushButton("+10°"); btn_p10.clicked.connect(lambda: self.jog_hombro_deg(10.0))
         for b in [btn_m10, btn_m1, btn_p1, btn_p10]:
-            b.setStyleSheet("padding: 3px 6px; font-size: 10px;")
+            b.setStyleSheet("padding: 4px 4px; font-size: 10px; font-weight: bold;")
             h_jog.addWidget(b)
         l_calib.addLayout(h_jog)
 
         # Botón Principal: Fijar Posición Actual como Home (90°)
-        btn_set_home = QPushButton("🎯 Fijar Posición Actual como Home (90°)")
-        btn_set_home.setStyleSheet("background-color: #C75F41; color: #FFFFFF; font-weight: bold; padding: 6px; border-radius: 4px;")
+        btn_set_home = QPushButton("🎯 Fijar Home actual (90°)")
+        btn_set_home.setStyleSheet("background-color: #C75F41; color: #FFFFFF; font-weight: bold; padding: 6px; border-radius: 4px; font-size: 11px;")
         btn_set_home.clicked.connect(self.set_current_as_home)
         l_calib.addWidget(btn_set_home)
 
@@ -539,43 +544,45 @@ class IndustrialPendantWindow(QMainWindow):
         # -------------------------------------------------------------
         # Tarjeta: Articulación 6: GRIPPER / PINZA (Calibración Rango)
         # -------------------------------------------------------------
-        card_gripper = QGroupBox("Articulación 6: GRIPPER / PINZA (Calibración Rango)")
+        card_gripper = QGroupBox("GRIPPER / PINZA (Calibración)")
         l_gripper_calib = QVBoxLayout(card_gripper)
         l_gripper_calib.setSpacing(6)
 
-        # Fila 1: Botones de Fijación de Rangos con etiquetas de estado
-        h_calib_btns = QHBoxLayout()
-        h_calib_btns.setSpacing(6)
+        # Cuadrícula 2x2 para que nunca se recorten los botones ni sus etiquetas
+        grid_calib_btns = QGridLayout()
+        grid_calib_btns.setSpacing(4)
 
-        btn_fix_closed = QPushButton("📍 Fijar como CERRADO")
-        btn_fix_closed.setStyleSheet("background-color: #E88374; color: #FFFFFF; font-weight: bold; padding: 5px 8px; border-radius: 4px;")
+        btn_fix_closed = QPushButton("📍 Fijar CERRADO")
+        btn_fix_closed.setStyleSheet("background-color: #E88374; color: #FFFFFF; font-weight: bold; padding: 5px 6px; border-radius: 4px; font-size: 11px;")
         btn_fix_closed.clicked.connect(self.save_current_as_gripper_closed)
 
         self.lbl_calib_closed = QLabel(f"Cerrado: {int(self.gripper_closed_deg)}°")
         self.lbl_calib_closed.setStyleSheet("color: #C74B32; font-weight: bold; font-size: 11px;")
+        self.lbl_calib_closed.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        btn_fix_open = QPushButton("📍 Fijar como ABIERTO")
-        btn_fix_open.setStyleSheet("background-color: #7BB88E; color: #FFFFFF; font-weight: bold; padding: 5px 8px; border-radius: 4px;")
+        btn_fix_open = QPushButton("📍 Fijar ABIERTO")
+        btn_fix_open.setStyleSheet("background-color: #7BB88E; color: #FFFFFF; font-weight: bold; padding: 5px 6px; border-radius: 4px; font-size: 11px;")
         btn_fix_open.clicked.connect(self.save_current_as_gripper_open)
 
         self.lbl_calib_open = QLabel(f"Abierto: {int(self.gripper_open_deg)}°")
         self.lbl_calib_open.setStyleSheet("color: #2EAE4E; font-weight: bold; font-size: 11px;")
+        self.lbl_calib_open.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        h_calib_btns.addWidget(btn_fix_closed)
-        h_calib_btns.addWidget(self.lbl_calib_closed)
-        h_calib_btns.addWidget(btn_fix_open)
-        h_calib_btns.addWidget(self.lbl_calib_open)
-        l_gripper_calib.addLayout(h_calib_btns)
+        grid_calib_btns.addWidget(btn_fix_closed, 0, 0)
+        grid_calib_btns.addWidget(self.lbl_calib_closed, 0, 1)
+        grid_calib_btns.addWidget(btn_fix_open, 1, 0)
+        grid_calib_btns.addWidget(self.lbl_calib_open, 1, 1)
+        l_gripper_calib.addLayout(grid_calib_btns)
 
         # Fila 2: Acciones Rápidas Probar Cerrar / Abrir Pinza
         h_grip_actions = QHBoxLayout()
         h_grip_actions.setSpacing(6)
         btn_grip_close = QPushButton("🤏 Cerrar Pinza")
-        btn_grip_close.setStyleSheet("background-color: #F0E8E1; border: 1px solid #C74B32; color: #C74B32; font-weight: bold; padding: 5px; border-radius: 4px;")
+        btn_grip_close.setStyleSheet("background-color: #F0E8E1; border: 1px solid #C74B32; color: #C74B32; font-weight: bold; padding: 5px; border-radius: 4px; font-size: 11px;")
         btn_grip_close.clicked.connect(lambda: self.set_gripper_deg(self.gripper_closed_deg))
 
         btn_grip_open = QPushButton("👐 Abrir Pinza")
-        btn_grip_open.setStyleSheet("background-color: #F0E8E1; border: 1px solid #2EAE4E; color: #2EAE4E; font-weight: bold; padding: 5px; border-radius: 4px;")
+        btn_grip_open.setStyleSheet("background-color: #F0E8E1; border: 1px solid #2EAE4E; color: #2EAE4E; font-weight: bold; padding: 5px; border-radius: 4px; font-size: 11px;")
         btn_grip_open.clicked.connect(lambda: self.set_gripper_deg(self.gripper_open_deg))
 
         h_grip_actions.addWidget(btn_grip_close)
@@ -587,6 +594,7 @@ class IndustrialPendantWindow(QMainWindow):
         l_joints.addStretch()
         joint_scroll = QScrollArea()
         joint_scroll.setWidgetResizable(True)
+        joint_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         joint_scroll.setWidget(tab_joints)
         side_tabs.addTab(joint_scroll, "🎛️ Articulaciones")
 
@@ -632,30 +640,31 @@ class IndustrialPendantWindow(QMainWindow):
     # =========================================================================
     def _create_central_tabs(self):
         tabs = QTabWidget()
+        tabs.setUsesScrollButtons(True)
 
         # Tab 1: Gemelo Digital 3D (GPU) con Floating Toolbar
         tab_3d = self._create_3d_viewport_tab()
-        tabs.addTab(tab_3d, "🌐 Gemelo Digital 3D (GPU)")
+        tabs.addTab(tab_3d, "🌐 Gemelo 3D")
 
         # Tab 2: Centro de Control Dual por Mando Xbox
         tab_dual = self._create_dual_controller_tab()
-        tabs.addTab(tab_dual, "🎮 Control por Mando Dual")
+        tabs.addTab(tab_dual, "🎮 Mando Dual")
 
         # Tab 3: Motor Matemático (DH / Matrices)
         tab_math = self._create_math_tab()
-        tabs.addTab(tab_math, "📐 Motor Matemático (DH / IK)")
+        tabs.addTab(tab_math, "📐 Motor DH/IK")
 
         # Tab 4: Visión Artificial
         tab_vision = self._create_vision_tab()
-        tabs.addTab(tab_vision, "👁️ Visión Artificial")
+        tabs.addTab(tab_vision, "👁️ Visión")
 
         # Tab 5: AGV & Odometría
         tab_agv = self._create_agv_tab()
-        tabs.addTab(tab_agv, "🚜 AGV & Odometría")
+        tabs.addTab(tab_agv, "🚜 AGV")
 
         # Tab 6: Diagnóstico Brazo (NEMA + AS5600 + Servos)
         tab_arm_diag = self._create_arm_diag_tab()
-        tabs.addTab(tab_arm_diag, "🦾 Diagnóstico Brazo")
+        tabs.addTab(tab_arm_diag, "🦾 Diag. Brazo")
 
         return tabs
 
@@ -1207,7 +1216,7 @@ class IndustrialPendantWindow(QMainWindow):
             )
         if hasattr(self, 'lbl_joints_fk'):
             self.lbl_joints_fk.setText(
-                f"FK: X={x:.1f} | Y={y:.1f} | Z_base={z:.1f} | Z_suelo={z_suelo:.1f} mm | Pitch={pitch:.1f}°"
+                f"FK: X={x:.1f} | Y={y:.1f} mm\nZ_base={z:.1f} | Z_suelo={z_suelo:.1f} mm | Pitch={pitch:.1f}°"
             )
         if hasattr(self, 'hero_math_banner'):
             self.hero_math_banner.setText(

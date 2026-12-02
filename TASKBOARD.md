@@ -17,6 +17,7 @@
 ## 🟢 COMPLETED (DONE - Archivos Liberados)
 | Desarrollador | Tarea | Archivos Modificados | Terminado |
 | :--- | :--- | :--- | :--- |
+| Gabriel | Enumerar figuras y tablas, generar indice completo y PDF final docs/technical_report.pdf | `docs/technical_report.pdf` | 2026-12-02 |
 | Gabriel | Estructurar repositorio SAR_Team02 con CAD, PCB, firmware, gui, vision, kinematics, simulation y docs | `README.md`, `firmware/README.md` | 2026-12-01 |
 | Gabriel | Actualizar reporte tecnico IMEC4410 (PDF y DOCX) con guia oficial y cambios recientes del proyecto | `scripts/generate_pdf_report.py`, `scripts/generate_report_figures.py`, `scripts/make_screenshots.py` | 2026-12-01 |
 | Gabriel | Calibrar L1=165mm (desde base AGV) y Pitch fisico theta_forearm+(90-P) segun fotos con flexometro | `src/core/kinematics.py`, `src/ui/qt/main_window.py`, `src/ui/qt/widgets/gl_viewport.py`, `tests/test_kinematics.py`, `tests/test_manual_control.py` | 2026-11-30 |

@@ -1,0 +1,13 @@
+target_idx,solver,time_ms,pos_error_mm
+1,Analytical,0.115,0.0
+1,Newton-Raphson,0.068,0.0
+1,LM/DLS,1.135,0.9443
+2,Analytical,0.068,0.0
+2,Newton-Raphson,0.096,0.0
+2,LM/DLS,0.764,0.8642
+3,Analytical,0.049,0.0
+3,Newton-Raphson,0.094,0.0
+3,LM/DLS,0.42,0.6232
+4,Analytical,0.034,0.0
+4,Newton-Raphson,0.021,0.0
+4,LM/DLS,4.162,9.5748

@@ -1,0 +1,12 @@
+Comment,Designator,Footprint,LCSC
+KF301-2P_5.08mm_Terminal_Block,"J_BATT_MAIN,J_BATT_NEMA,J_ESTOP,F1",TerminalBlock_bornier-2_P5.08mm,C8465
+KF301-4P_5.08mm_Terminal_Block,U_BUCK_6V,TerminalBlock_bornier-4_P5.08mm,C395904
+LM7805_5V_Linear_Regulator,"U_7805_A,U_7805_B",TO-220-3_Vertical,C71197
+1N4007_Rectifier_Diode,D_FAN,D_DO-41_SOD81_P7.62mm_Horizontal,C64898
+100uF_25V_Electrolytic_Capacitor,"C1,C2,C3,C4,C6,C7",CP_Radial_D6.3mm_P2.50mm,C134731
+1000uF_16V_Electrolytic_Capacitor,C5,CP_Radial_D10.0mm_P5.00mm,C126498
+Female_Socket_2x15_ESP32_30P,"U1,U2",PinHeader_2x15_P2.54mm_Vertical,C492401
+Female_Socket_2x08_Driver_16P,"U3,U4,U5,U6",PinHeader_2x08_P2.54mm_Vertical,C2830106
+PinHeader_1x02_P2.54mm,"J_MOT_FL,J_MOT_FR,J_MOT_RL,J_MOT_RR,J_FAN1,J_FAN2",PinHeader_1x02_P2.54mm_Vertical,C49257
+PinHeader_1x03_P2.54mm,"J_SERVO1,J_SERVO2,J_SERVO3,J_SERVO4,J_ENC_FL,J_ENC_FR,J_ENC_RL,J_ENC_RR,J_BUZZER",PinHeader_1x03_P2.54mm_Vertical,C49258
+PinHeader_1x04_P2.54mm,"J_NEMA1,J_NEMA2,J_AS5600_1,J_AS5600_2,J_OLED",PinHeader_1x04_P2.54mm_Vertical,C2337

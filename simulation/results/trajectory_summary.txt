@@ -1,0 +1,2 @@
+RRT waypoints: 2
+Quintic samples: 30

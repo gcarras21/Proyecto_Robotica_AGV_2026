@@ -1,12 +1,10 @@
-# Firmware para Arduino / ESP32
+# Firmware (`firmware/`)
 
-Este directorio contiene el código que se graba directamente en la placa controladora del robot.
+Embedded C++/Arduino firmware for the **ESP32-WROOM-32** nodes of the AGV 7-DOF Search-and-Rescue robot.
 
-## Instrucciones de Carga
-1. Abre el Arduino IDE o la extensión PlatformIO en VS Code / Antigravity IDE.
-2. Abre el archivo `arduino_esp32_firmware/arduino_esp32_firmware.ino`.
-3. Selecciona tu placa:
-   - Para ESP32: `DOIT ESP32 DEVKIT V1` o similar (instalar librería `ESP32Servo`).
-   - Para Arduino: `Arduino Uno` o `Arduino Nano` (usa la librería `Servo` integrada).
-4. Conecta por USB, selecciona el puerto COM correspondiente y presiona **Subir (Upload)**.
-5. El firmware corre a **115200 baudios**.
+## Production Firmware (`firmware/src/`)
+- `agv_chassis/AGV_ESPNow.ino` — 4WD Mecanum drive controller (TB6612FNG, 20-slot optical encoders, PWM ceiling & 600 ms soft-start ramp, ESP-NOW receiver, UART2 bridge to Arm ESP32).
+- `robotic_arm/Pruebas_Brazo.ino` — 5-DOF Arm + Gripper controller (NEMA 17 steppers at 1/8 microstepping with dual AS5600 closed-loop feedback, servo slew-rate ramps, NVS home persistence, UART2 link).
+- `espnow_master/Maestro_ESPNow.ino` — USB Serial ↔ ESP-NOW wireless bridge connected to the host Teach Pendant PC.
+
+> **Note**: The active development copies used by Arduino IDE remain synced under `codigos esp32 temporales/`, and legacy baseline sketches remain under `firmware/ArduinoBrazo/` and `firmware/arduino_esp32_firmware/`.
